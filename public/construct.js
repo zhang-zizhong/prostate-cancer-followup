@@ -564,155 +564,42 @@
     const line = sc.querySelector(fit ? '.cx-bars-fit' : '.cx-bars-detail');
     return [...(line || sc).querySelectorAll('.med-tl-seg')];
   }
-  function pinMedLabels(sc) {
-    const left = sc.scrollLeft;
-    const viewRight = left + sc.clientWidth;
-    const GAP = 10;      /* 相邻说明之间的最小空隙 */
-    const CHROME = 16;   /* 吸附态自身的左内边距 + 左边框 + 右内边距 */
-    sc.querySelectorAll('.med-tl-cat-row').forEach((row) => {
-      const details = [...row.querySelectorAll('.med-tl-detail')];
-      const segs = [...(row.querySelector('.cx-bars-detail') || row).querySelectorAll('.med-tl-seg')];
-      /* 一次性算出每条说明的最终左沿与可用宽度，再统一写入。
-         逐条边算边写会让后一条读到前一条已改动的几何，边界随视口漂移。 */
-      const plan = details.map((d, i) => {
-        if (d.dataset.cxw === undefined) d.dataset.cxw = d.style.width || '';
-        const dl = d.offsetLeft;
-        const seg = segs[i];
-        const segRight = seg ? seg.offsetLeft + seg.offsetWidth : dl + d.offsetWidth;
-        /* 紧凑标注（短程药单行）由渲染器按真实间距算好像素宽度，
-           完全交给 CSS，不参与吸附改写，避免被覆盖后裁字。 */
-        const isTight = d.classList.contains('cx-tight');
-        const pinned = !isTight && dl < left - 0.5 && segRight > left + 14;
-        return { d, i, dl, segRight, pinned, isTight, anchor: pinned ? left + 6 : dl, homeW: d.dataset.cxw };
-      });
-      /* 药名自然宽度必须缓存：吸附态给 b 加了 max-width:100% + 省略号，
-         若每帧都量当前宽度，就会「变窄→量到更窄→再变窄」逐帧收缩，
-         同一滚动位置往回到达时结果不同 → 横向滑动持续抖动。
-         文字内容不变，自然宽度是常量，量一次即可。 */
-      const canvasW = (sc.querySelector('.med-tl-canvas') || sc).clientWidth || 1;
-      plan.forEach((it) => {
-        const d = it.d;
-        let nw = Number(d.dataset.cxnw || 0);
-        if (!nw) {
-          const nameEl = d.querySelector('b');
-          let measured = 0;
-          if (nameEl) {
-            /* 在不受吸附约束的状态下量：临时解除宽度限制，量完立即还原 */
-            const keepM = d.style.maxWidth;
-            const hadPin = d.classList.contains('cx-pinned');
-            if (hadPin) d.classList.remove('cx-pinned');
-            d.style.maxWidth = 'none';
-            try {
-              const rg = document.createRange();
-              rg.selectNodeContents(nameEl);
-              measured = rg.getBoundingClientRect().width;
-              rg.detach && rg.detach();
-            } catch (e) { /* 量测失败下次再试 */ }
-            d.style.maxWidth = keepM;
-            if (hadPin) d.classList.add('cx-pinned');
-          }
-          /* 只有量到真实宽度才缓存。整览模式下说明区 display:none，
-             此时量到 0；若把兜底值写进缓存，切到细看后会一直沿用偏小值，
-             导致药名被截断。 */
-          if (measured > 0) { nw = Math.ceil(measured); d.dataset.cxnw = String(nw); }
-          else nw = 80;
-        }
-        it.nameW = nw;
-        /* 原始宽度按画布宽度换算，不读 offsetWidth——那可能已被本函数改过 */
-        const hw = String(it.homeW || '');
-        it.homePx = hw.endsWith('%') ? (parseFloat(hw) / 100) * canvasW
-          : (parseFloat(hw) || d.offsetWidth);
-        it.tucked = false;
-      });
-      const anchorOf = (k) => (k < plan.length ? plan[k].anchor : viewRight);
-      /* 从左到右分配。吸附（仍在用、起点已滑出左缘）的药名优先完整显示：
-         若与下一条间距不够，就把下一条收起来，而不是把本条截成「亮…」。 */
-      /* 第一阶段：只计算每条说明的目标态，绝不碰 DOM。
-         旧实现「先清空 transform/width 再写回」，同一帧内一来一回，
-         实测 24 次滚动产生 2646 次 style 改写 → 图标高频频闪。 */
-      plan.forEach((it, i) => {
-        const { d, dl, pinned, anchor } = it;
-        const next = { width: it.homeW, maxWidth: '', transform: '', pin: '', pinned: false, tucked: !!it.tucked };
-        if (it.isTight) {
-          /* 紧凑标注宽度由渲染器定好，只决定是否整条收起。
-             用缓存的原始宽度，不读可能已被改写的 offsetWidth。 */
-          next.width = it.homeW;
-          next.tucked = dl + it.homePx < left + 12;
-        } else if (!it.tucked && pinned) {
-          const need = it.nameW + CHROME;
-          let limit = anchorOf(i + 1) - GAP;
-          if (limit - anchor < need && i + 1 < plan.length && !plan[i + 1].pinned) {
-            plan[i + 1].tucked = true;
-            limit = anchorOf(i + 2) - GAP;
-          }
-          if (limit - anchor < need) {
-            next.tucked = true;
-          } else {
-            next.pinned = true;
-            next.width = need + 'px';
-            next.maxWidth = need + 'px';
-            next.transform = 'translateX(' + (anchor - dl).toFixed(1) + 'px)';
-            const seg = segs[it.i];
-            if (seg && seg.style.background) next.pin = seg.style.background;
-          }
-        } else if (!it.tucked) {
-          const nextPinned = plan[i + 1] && plan[i + 1].pinned && !plan[i + 1].tucked;
-          const avail = anchorOf(i + 1) - GAP - anchor;
-          if (nextPinned && it.homePx > avail) {
-            const wv = Math.max(0, avail) + 'px';
-            next.width = wv; next.maxWidth = wv;
-            next.tucked = avail < 28;
-          }
-        }
-        it.next = next;
-      });
-      /* 第二阶段：与当前值逐项比对，只写真正变化的属性 */
-      const setCls = (el, cls, on) => { if (el.classList.contains(cls) !== on) el.classList.toggle(cls, on); };
-      const setStyle = (el, prop, val) => { if (el.style.getPropertyValue(prop) !== val) el.style.setProperty(prop, val); };
-      plan.forEach((it) => {
-        const d = it.d, n = it.next;
-        setStyle(d, 'width', n.width);
-        setStyle(d, 'max-width', n.maxWidth);
-        setStyle(d, 'transform', n.transform);
-        if (n.pin) setStyle(d, '--cx-pin', n.pin);
-        setCls(d, 'cx-pinned', n.pinned);
-        setCls(d, 'cx-tucked', n.tucked);
-      });
-    });
-  }
+  /* 说明文字吸附已改为浏览器合成线程原生 CSS position:sticky（.med-tl-detail-inner），
+     不再在每帧 scroll 里用 JS 追改 translateX / width / cx-pinned，彻底消除横向滑动字条频闪。
+     保留空壳函数以兼容旧调用点。 */
+  function pinMedLabels() {}
   /* 贴边刻度内侧对齐：刻度文字默认以刻度线为中心，横滑后靠近视窗左/右缘的
-     刻度会被裁掉半截（如「2025-07」只剩「025-07」）。这里按实际位置改对齐方向。 */
+     刻度会被裁掉半截（如「2025-07」只剩「025-07」）。这里按实际位置改对齐方向。
+     全程基于 scrollLeft / clientWidth / 百分比缓存纯数学计算，零 getBoundingClientRect 回流。 */
   function alignMedTicks(sc) {
     const canvas = sc.querySelector('.med-tl-canvas');
     if (!canvas) return;
-    const sr = sc.getBoundingClientRect();
-    const ticks = [...canvas.querySelectorAll('.med-tl-tick')];
-    /* 幂等写入：只在目标状态真的变化时才动 class。
-       每帧无条件 remove+add 会让同一元素反复产生 mutation，
-       既触发观察器重跑，也让浏览器重复失效样式 → 高频频闪。 */
+    const cw = canvas.offsetWidth || sc.scrollWidth;
+    if (!(cw > 0)) return;
+    const viewL = sc.scrollLeft;
+    const viewR = viewL + sc.clientWidth;
+    const ticks = canvas.querySelectorAll('.med-tl-tick');
     const setCls = (el, cls, on) => { if (el.classList.contains(cls) !== on) el.classList.toggle(cls, on); };
-    /* 关键：不再「先移除对齐类再量测」。那样每次滚动都要 remove→measure→add，
-       原生横向滚动逐帧派发时，刻度会在相邻帧之间来回翻转 → 高频频闪。
-       改为直接量刻度线本身（tick 的 left 不受 span 对齐影响），
-       再用缓存的文字宽度推算默认居中时的左右边界，一次性判定目标类。 */
     ticks.forEach((t) => {
-      const span = t.querySelector('span');
+      const span = t.firstElementChild;
       if (!span) return;
-      const lineX = t.getBoundingClientRect().left;
-      const off = lineX < sr.left - 0.5 || lineX > sr.right + 0.5;
+      let pct = Number(t.dataset.cxl);
+      if (!isFinite(pct)) { pct = parseFloat(t.style.left) || 0; t.dataset.cxl = String(pct); }
+      const lineX = (pct / 100) * cw;
+      const off = lineX < viewL - 0.5 || lineX > viewR + 0.5;
       setCls(t, 'cx-offview', off);
       if (off) { setCls(t, 'cx-edge-l', false); setCls(t, 'cx-edge-r', false); return; }
-      /* 文字宽度与刻度无关，缓存后避免每帧读取受对齐影响的 span 几何 */
       let w = Number(t.dataset.cxsw || 0);
-      if (!w) { w = span.getBoundingClientRect().width || 44; t.dataset.cxsw = String(Math.round(w)); }
+      if (!w) { w = span.offsetWidth || 44; t.dataset.cxsw = String(Math.round(w)); }
       const centeredL = lineX + 4 - w / 2;   /* 默认样式：left:4px + translateX(-50%) */
-      setCls(t, 'cx-edge-l', centeredL < sr.left + 2);
-      setCls(t, 'cx-edge-r', centeredL >= sr.left + 2 && centeredL + w > sr.right - 2);
+      setCls(t, 'cx-edge-l', centeredL < viewL + 2);
+      setCls(t, 'cx-edge-r', centeredL >= viewL + 2 && centeredL + w > viewR - 2);
     });
   }
 
   /* 常驻日期徽标：横向滚动后年份刻度会滑出视窗，医生不知道在看哪一年。
-     在刻度行左缘固定一枚徽标，实时显示当前视窗左缘对应的年月。 */
+     在刻度行左缘固定一枚徽标，实时显示当前视窗左缘对应的年月。
+     只在文字或左列宽度真实变化时写 DOM，避免每帧无谓重排。 */
   function syncMedDateBadge(sc) {
     const frame = sc.closest('.med-tl-frame');
     const box = sc.closest('.med-tl-box');
@@ -723,35 +610,35 @@
     if (!scrollable) { if (badge) badge.remove(); return; }
     if (!badge) {
       badge = el('div', 'cx-meddate');
+      badge.style.top = '2px';
       frame.appendChild(badge);
     }
-    /* 直接读渲染好的刻度：每个 tick 的 title 是 ISO 日期、left 是百分比。
-       取「当前视窗左缘」之前最近的一个刻度，不依赖任何业务全局变量。 */
-    const cw = canvas.getBoundingClientRect().width;
+    const cw = canvas.offsetWidth || sc.scrollWidth;
     let label = '';
     if (cw > 0) {
       const frac = Math.min(100, Math.max(0, (sc.scrollLeft / cw) * 100));
-      const ticks = [...canvas.querySelectorAll('.med-tl-tick')];
+      const ticks = canvas.querySelectorAll('.med-tl-tick');
       let best = null;
       ticks.forEach((t) => {
-        const l = parseFloat(t.style.left) || 0;
+        let l = Number(t.dataset.cxl);
+        if (!isFinite(l)) { l = parseFloat(t.style.left) || 0; t.dataset.cxl = String(l); }
         const iso = t.getAttribute('title') || '';
         if (l <= frac + 0.001 && iso && (!best || l >= best.l)) best = { l, iso };
       });
-      /* 视窗左缘在首个刻度之前时，用疗程起始年月，避免显示成后面的年份 */
       if (!best) {
         const s = box.dataset.medStart || '';
         if (s) best = { l: 0, iso: s };
       }
       if (best && best.iso) label = best.iso.slice(0, 7);
     }
-    badge.textContent = label ? '当前视窗 ' + label : '';
-    badge.style.display = label ? '' : 'none';
-    /* 徽标独占刻度行上方一条，绝不与刻度文字重叠 */
+    const nextText = label ? '当前视窗 ' + label : '';
+    if (badge.textContent !== nextText) badge.textContent = nextText;
+    const nextDisp = label ? '' : 'none';
+    if (badge.style.display !== nextDisp) badge.style.display = nextDisp;
     const labels = frame.querySelector('.med-tl-labels');
-    const lw = labels ? labels.getBoundingClientRect().width : 0;
-    badge.style.left = (lw + 6) + 'px';
-    badge.style.top = '2px';
+    const lw = labels ? labels.offsetWidth : 0;
+    const nextLeft = (lw + 6) + 'px';
+    if (badge.style.left !== nextLeft) badge.style.left = nextLeft;
     if (!frame.classList.contains('cx-hasdate')) frame.classList.add('cx-hasdate');
   }
   function paintMedBar(sc, bar) {
@@ -762,23 +649,29 @@
     const max = trackW - w;
     const span = sc.scrollWidth - sc.clientWidth;
     const left = span > 0 ? (sc.scrollLeft / span) * max : 0;
-    thumb.style.width = w + 'px';
-    thumb.style.transform = 'translateX(' + (isFinite(left) ? left : 0) + 'px)';
-    /* 两端渐隐：提示左右还有内容 */
-    bar.classList.toggle('at-start', sc.scrollLeft <= 2);
-    bar.classList.toggle('at-end', sc.scrollLeft >= span - 2);
+    const wCss = w + 'px';
+    if (thumb.style.width !== wCss) thumb.style.width = wCss;
+    thumb.style.transform = 'translateX(' + (isFinite(left) ? left.toFixed(1) : '0') + 'px)';
+    const atStart = sc.scrollLeft <= 2;
+    const atEnd = sc.scrollLeft >= span - 2;
+    if (bar.classList.contains('at-start') !== atStart) bar.classList.toggle('at-start', atStart);
+    if (bar.classList.contains('at-end') !== atEnd) bar.classList.toggle('at-end', atEnd);
   }
   /* 全程概览：把整条疗程压缩成一条彩色缩略图 + 当前视窗框。
-     医生一眼看到「9 年疗程里药都在后半段」，点/拖缩略图即可跳转，
-     不必反复横向滚动去找有药的年份。 */
+     位移走 GPU transform:translateX，并由 scheduleMedPaint 统一在 rAF 内更新。 */
   function paintMedMini(sc, mini) {
+    const track = mini.querySelector('.cx-mini-track');
     const win = mini.querySelector('.cx-mini-win');
-    if (!win) return;
+    if (!track || !win) return;
     const total = sc.scrollWidth;
-    const leftPct = total > 0 ? (sc.scrollLeft / total) * 100 : 0;
-    const widthPct = total > 0 ? (sc.clientWidth / total) * 100 : 100;
-    win.style.left = leftPct.toFixed(3) + '%';
-    win.style.width = Math.min(100, widthPct).toFixed(3) + '%';
+    const trackW = track.clientWidth;
+    if (!(total > 0) || !(trackW > 0)) return;
+    const winW = Math.min(trackW, Math.max(12, (sc.clientWidth / total) * trackW));
+    const maxX = Math.max(0, trackW - winW);
+    const leftX = Math.min(maxX, Math.max(0, (sc.scrollLeft / total) * trackW));
+    const wCss = winW.toFixed(1) + 'px';
+    if (win.style.width !== wCss) win.style.width = wCss;
+    win.style.transform = 'translateX(' + leftX.toFixed(1) + 'px)';
   }
   function buildMedMini(sc, box, frame) {
     let mini = box.querySelector('.cx-medmini');
@@ -822,7 +715,6 @@
       sc.scrollLeft = ratio * sc.scrollWidth - sc.clientWidth / 2;
     };
     bindBarDrag(track, jump);
-    sc.addEventListener('scroll', () => paintMedMini(sc, mini), { passive: true });
     return mini;
   }
   /* 首次渲染定位：落在「一屏能看到最多药」的位置。
@@ -929,16 +821,22 @@
       alignMedTicks(sc);
     });
   }
-  /* 滚动装饰的单帧合并调度：一帧内无论派发多少次 scroll，只在 rAF 里算一次。
-     横向触控板滚动是浏览器原生逐帧派发，同步处理会让刻度类在同一帧反复翻转。 */
+  /* 滚动装饰的单帧合并调度：一帧内无论派发多少次 scroll，只在 rAF 里算一次；
+     滚动期间短时加 cx-med-scrolling 抑制悬停下划线/高亮闪烁，停滚 140ms 后自动恢复。 */
   const medPaintRaf = new WeakMap();
+  const medScrollIdle = new WeakMap();
   function scheduleMedPaint(sc, bar) {
+    if (!sc.classList.contains('cx-med-scrolling')) sc.classList.add('cx-med-scrolling');
+    clearTimeout(medScrollIdle.get(sc));
+    medScrollIdle.set(sc, setTimeout(() => sc.classList.remove('cx-med-scrolling'), 140));
     if (medPaintRaf.get(sc)) return;
     const id = requestAnimationFrame(() => {
       medPaintRaf.delete(sc);
       if (!sc.isConnected) return;
+      const box = sc.closest('.med-tl-box');
+      const mini = box && box.querySelector('.cx-medmini');
       paintMedBar(sc, bar);
-      pinMedLabels(sc);
+      if (mini) paintMedMini(sc, mini);
       syncMedDateBadge(sc);
       alignMedTicks(sc);
     });
@@ -1244,7 +1142,7 @@
      滚动时会给刻度/说明打上 cx-pinned、cx-edge-*、cx-offview 等类并改 style，
      这些也必须算装饰——否则每帧都触发整层重跑，实测 24 次滚动产生 9447 次
      class 改写，表现为图标高频频闪。 */
-  const DECO_CLASS = /cx-(in|deco|ripple|tilt|bg|mark|tape|reg|scroll|hscroll|medscroll|medmini|meddate|mini-[a-z]+|c-[a-z]+|a\d|s-[a-z]+|g-[a-z]+|csco|pinned|tucked|tight|offview|edge-[lr]|grabbing|fitview|num-warn|chemo|fold|mon-todo|mon-done|mon-abn|mon-cell-[a-z]+|compact|scrolling)/;
+  const DECO_CLASS = /cx-(in|deco|ripple|tilt|bg|mark|tape|reg|scroll|hscroll|medscroll|medmini|meddate|med-scrolling|mini-[a-z]+|c-[a-z]+|a\d|s-[a-z]+|g-[a-z]+|csco|pinned|tucked|tight|offview|edge-[lr]|grabbing|fitview|num-warn|chemo|fold|mon-todo|mon-done|mon-abn|mon-cell-[a-z]+|compact|scrolling)/;
   const isDeco = (n) => {
     if (!n || n.nodeType !== 1) return false;
     const c = n.className && n.className.toString ? n.className.toString() : '';

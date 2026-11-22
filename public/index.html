@@ -1394,7 +1394,7 @@ main{padding:22px 28px}
 <link rel="stylesheet" href="/glass-theme.css">
 <link rel="stylesheet" href="/aurora-glass.css?v=20261030-password-eye">
 <link rel="stylesheet" href="/workspace.css?v=20261115-epblue-v26">
-<link rel="stylesheet" href="/construct.css?v=20261115-epblue-v26">
+<link rel="stylesheet" href="/construct.css?v=20261121-medtl-v27">
 </head>
 <body>
 
@@ -4892,12 +4892,12 @@ function renderMedTimeline(p, opts) {
       const widthCss = tight ? tightPx + 'px' : width.toFixed(3) + '%';
       return '<div class="med-tl-detail has-note' + (note ? ' noted' : '') + (tight ? ' cx-tight' : '') +
         '" style="left:' + geom.left.toFixed(3) + '%;width:' + widthCss +
-        (tight ? ';--cx-pin:' + g.cat.color : '') + '"' +
+        ';--cx-pin:' + g.cat.color + '"' +
         noteClick() + noteAttrs(m, g) +
         ' title="' + htmlAttr(m.drug + ' · ' + m.startDate + ' → ' + (m.endDate || '至今') + ' · ' + medDurationText(m)) + '">' +
-        '<b>' + htmlAttr(m.drug) + '</b>' +
+        '<div class="med-tl-detail-inner"><b>' + htmlAttr(m.drug) + '</b>' +
         '<span>' + htmlAttr(m.startDate) + ' → ' + htmlAttr(m.endDate || '至今') +
-        ' · ' + htmlAttr(medDurationText(m)) + '</span></div>';
+        ' · ' + htmlAttr(medDurationText(m)) + '</span></div></div>';
     }).join('');
     rowHeights.push(ROW_H);
     /* 两套条并存、按视图显隐：整览看聚合轮廓，细看逐段读药名。
@@ -5694,6 +5694,6 @@ document.addEventListener('click', e => {
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { hideMedNote(); hidePsaDot(); } });
 window.addEventListener('resize', () => { hideMedNote(); hidePsaDot(); });
 </script>
-<script src="/construct.js?v=20261115-medtl-v25"></script>
+<script src="/construct.js?v=20261121-medtl-v27"></script>
 </body>
 </html>

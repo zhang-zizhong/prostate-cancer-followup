@@ -2781,13 +2781,7 @@ header h1 .brand-mark,.brand-mark{background:var(--brand)!important;color:#fff!i
   font-size:11px!important;color:#4F5A51!important;line-height:1.7;
   padding:10px 16px!important;margin:0!important;background:var(--bar)!important;border-top:2px solid var(--bar-line)!important;
 }
-/* 横向滚动条：加粗到 12px 并常驻，明确提示「这条轴要左右滑」 */
-.med-tl-scroll{scrollbar-width:auto!important;scrollbar-color:auto!important;padding-bottom:2px}
-.med-tl-scroll::-webkit-scrollbar{height:12px!important}
-.med-tl-scroll::-webkit-scrollbar-track{background:#E4DFD2!important;border-top:2px solid var(--bar-line)!important}
-.med-tl-scroll::-webkit-scrollbar-thumb{background:var(--brand)!important;border:3px solid #E4DFD2!important;border-radius:0!important}
-.med-tl-scroll::-webkit-scrollbar-thumb:hover{background:var(--brand-deep)!important}
-.med-tl-scroll::-webkit-scrollbar-thumb:active{background:#00281C!important}
+/* 横向滚动容器：原生滚动条统一隐藏（改用下方自绘常驻条），并锁死纵向不溢出、去掉 2px 底内边距避免高出左侧表头 */
 /* 手机端明细：与桌面同一套语义色 */
 .med-tl-mobile-cat{font-family:var(--disp);color:var(--ink)!important;font-size:11.5px!important}
 .med-tl-mobile-items .med-tl-detail-chip{font-size:11px!important;color:#4F5A51!important}
@@ -2802,10 +2796,10 @@ header h1 .brand-mark,.brand-mark{background:var(--brand)!important;color:#fff!i
   height:var(--med-row-h,58px)!important;
   min-height:var(--med-row-h,58px)!important;
   max-height:var(--med-row-h,58px)!important;
-  margin:0!important;box-sizing:border-box!important;overflow:hidden!important;
+  margin:0!important;box-sizing:border-box!important;overflow:clip!important;
 }
 .med-tl-box .med-tl-barline{margin:0!important;padding-top:3px;box-sizing:border-box}
-.med-tl-box .med-tl-details{margin:0!important}
+.med-tl-box .med-tl-details{margin:0!important;overflow:clip!important}
 
 /* 窄屏视图切换：整段疗程 / 放大细看 */
 .med-tl-view{display:flex;gap:0;border:2px solid var(--ink);background:#fff}
@@ -2853,11 +2847,11 @@ header h1 .brand-mark,.brand-mark{background:var(--brand)!important;color:#fff!i
    同样锁死两列盒模型：barline(22) + margin(2) + details(30) = 54 < 56，
    留 2px 余量给下边框，避免行步进大于行高造成逐行错位。 */
 @media(max-width:600px){
-  .med-tl-box:not(.cx-fitview) .med-tl-details{display:block!important;height:30px!important;margin:0!important}
+  .med-tl-box:not(.cx-fitview) .med-tl-details{display:block!important;height:30px!important;margin:0!important;overflow:clip!important}
   .med-tl-box:not(.cx-fitview) .med-tl-cat-row,
   .med-tl-box:not(.cx-fitview) .med-tl-label-row{
     height:56px!important;min-height:56px!important;max-height:56px!important;
-    margin:0!important;box-sizing:border-box!important;overflow:hidden!important;
+    margin:0!important;box-sizing:border-box!important;overflow:clip!important;
   }
   .med-tl-box:not(.cx-fitview) .med-tl-barline{height:22px!important;margin:2px 0 0!important}
   .med-tl-box:not(.cx-fitview) .med-tl-seg{top:7px!important;height:9px!important}
@@ -2886,17 +2880,30 @@ header h1 .brand-mark,.brand-mark{background:var(--brand)!important;color:#fff!i
 /* 刻度线已滑出视窗：隐藏其文字，避免露出半截年份 */
 .med-tl-tick.cx-offview>span{display:none!important}
 
-/* 拖动平移时的光标反馈 */
-.med-tl-scroll{cursor:grab}
+/* 拖动平移与原生滚动条治理：显式锁死 overflow-y:hidden，杜绝 Windows / 高 DPI 缩放下最右端出现纵向滚动条 */
+.med-tl-scroll{
+  cursor:grab;
+  overflow-x:auto!important;overflow-y:hidden!important;
+  padding-bottom:0!important;
+  scrollbar-width:none!important;-ms-overflow-style:none!important;
+  overscroll-behavior-x:contain!important;
+}
 .med-tl-scroll.cx-grabbing{cursor:grabbing;user-select:none}
 .med-tl-scroll .med-tl-seg.has-note,.med-tl-scroll .med-tl-detail.has-note{cursor:pointer}
-/* 系统滚动条在 macOS 覆盖式设置下静止不可见 → 隐藏原生条，改用下方自绘常驻条 */
 .med-tl-scroll::-webkit-scrollbar{height:0!important;width:0!important;display:none!important}
-.med-tl-scroll{scrollbar-width:none!important;-ms-overflow-style:none!important}
+/* 画布与轴区用 overflow:clip 截断边缘装饰与亚像素溢出（不创建滚动容器，既不会冒出纵向滚动条，也不阻断内部 position:sticky） */
+.med-tl-canvas,.med-tl-axis,.med-tl-body{overflow:clip!important}
 
-/* 极短程药：空间放不下两行，改单行紧凑标注。
-   药名允许溢出自身槽位（右侧是空白间隔），完整可读且不压下一段。 */
-.med-tl-detail.cx-tight{overflow:hidden}
+/* 说明文字原生合成线程吸左：起点滑出左边界时由浏览器原生粘在左缘，
+   到达本段右界后自然随条滑出，不与下一段碰撞，零 JS 追帧频闪。 */
+.med-tl-detail{overflow:clip!important}
+.med-tl-detail-inner{
+  position:sticky;left:6px;
+  display:inline-block;max-width:100%;vertical-align:top;box-sizing:border-box;
+}
+
+/* 极短程药：空间放不下两行，改单行紧凑标注。 */
+.med-tl-detail.cx-tight{overflow:clip!important}
 .med-tl-detail.cx-tight span{display:none!important}
 .med-tl-detail.cx-tight b{
   display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;
@@ -2904,21 +2911,6 @@ header h1 .brand-mark,.brand-mark{background:var(--brand)!important;color:#fff!i
   box-shadow:2px 0 0 rgba(17,17,17,.05);white-space:nowrap;box-sizing:border-box;
 }
 .med-tl-cat-row:hover .med-tl-detail.cx-tight b{background:#F4F8F3}
-
-/* 说明吸附：起点滑出左边界的段，说明贴到视窗左缘。
-   此时只显示药名 + 「◂」延续标记，隐藏必然被截断的日期行——
-   截断日期（如「2023-09-14…」）是噪声，完整起止在悬停提示与备注里都有。 */
-.med-tl-detail.cx-pinned{
-  background:#fff;padding:1px 7px 2px 5px;
-  border-left:3px solid var(--cx-pin,var(--bar-line));
-  box-shadow:2px 0 0 rgba(17,17,17,.06);
-}
-.med-tl-detail.cx-pinned span{display:none!important}
-/* 文字严格限制在盒内；延续标记用左边框表达，不占文字宽度 */
-.med-tl-detail.cx-pinned b{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
-.med-tl-detail.cx-pinned{border-left-width:4px}
-.med-tl-detail.cx-tucked{visibility:hidden}
-.med-tl-cat-row:hover .med-tl-detail.cx-pinned{background:#F4F8F3}
 
 /* 全程概览导航：整条疗程的彩色缩略图 + 当前视窗框，点击/拖动即跳转 */
 .cx-medmini{
@@ -3193,38 +3185,38 @@ header h1 .brand-mark,.brand-mark{background:var(--brand)!important;color:#fff!i
 }
 
 /* =========================================================================
- * V16 · 用药时间轴横向滑动去频闪
- * 横向手势由浏览器原生逐帧派发 scroll，纵向走 JS 逐次跳转，
- * 所以只有横向会暴露「每帧改类 + 整卡重绘」的抖动。
- * 这里把滚动内容与实际会动的部件各自提升为合成层，
- * 位移只走 transform，不再连带重绘卡片与背景。
+ * V16 / V27 · 用药时间轴横向滑动去频闪与纵向滚动条治理
+ * 说明文字改走浏览器原生 position:sticky（合成线程跟随），
+ * 概览视窗与自绘滑块只改 transform，滚动期间抑制悬停闪动。
  * ========================================================================= */
 .med-tl-scroll{
-  /* 独立合成层：横向滚动只重绘本层，不牵动整张卡与页面背景 */
-  contain:paint;
   -webkit-overflow-scrolling:touch;
 }
-.med-tl-canvas{will-change:scroll-position}
-/* 刻度文字与吸附说明只改 transform/可见性，禁用一切过渡避免动画叠加抖动 */
+/* 刻度与说明禁用一切过渡，避免与滚动位移叠加抖动 */
 .med-tl-tick,.med-tl-tick>span,
-.med-tl-detail,.med-tl-detail>b,.med-tl-detail>span{
+.med-tl-detail,.med-tl-detail-inner,.med-tl-detail b,.med-tl-detail span{
   transition:none!important;animation:none!important;
 }
 .med-tl-tick>span{backface-visibility:hidden}
-.med-tl-detail.cx-pinned{will-change:transform;backface-visibility:hidden}
-/* 概览视窗与自绘滑块每帧位移，提升为独立层 */
-.cx-mini-win{will-change:transform,left;backface-visibility:hidden}
+/* 概览视窗与自绘滑块每帧只走 transform，提升为独立层 */
+.cx-mini-win{left:0;will-change:transform;backface-visibility:hidden}
 .cx-medscroll>i{will-change:transform;backface-visibility:hidden}
 /* 日期徽标只换文字，不参与滚动重绘 */
 .cx-meddate{will-change:contents;contain:layout style}
-/* 悬停抬升在滚动期间会与实际位移叠加成抖动，滚动中一律抑制 */
+/* 滚动/拖动期间抑制悬停样式切换，防止文字经过静止鼠标下方时下划线与变色闪烁 */
 .med-tl-scroll.cx-grabbing .med-tl-seg,
-.med-tl-scroll.cx-grabbing .med-tl-detail{transition:none!important}
+.med-tl-scroll.cx-grabbing .med-tl-detail,
+.med-tl-scroll.cx-med-scrolling .med-tl-seg,
+.med-tl-scroll.cx-med-scrolling .med-tl-detail{transition:none!important}
+.med-tl-scroll.cx-med-scrolling .med-tl-seg:hover,
+.med-tl-scroll.cx-grabbing .med-tl-seg:hover{box-shadow:0 1px 0 rgba(17,17,17,.18)!important}
+.med-tl-scroll.cx-med-scrolling .med-tl-detail.has-note:hover b,
+.med-tl-scroll.cx-grabbing .med-tl-detail.has-note:hover b{color:var(--ink)!important;text-decoration:none!important}
 .med-tl-box .med-tl-seg:hover{filter:none!important}
 /* 滚动容器自身不产生额外阴影重绘 */
 .med-tl-box .med-tl-cat-row:hover{background:transparent!important}
 @media(prefers-reduced-motion:reduce){
-  .med-tl-canvas,.cx-mini-win,.cx-medscroll>i,.med-tl-detail.cx-pinned{will-change:auto}
+  .cx-mini-win,.cx-medscroll>i{will-change:auto}
 }
 
 /* =========================================================================
@@ -3846,13 +3838,13 @@ header h1 .brand-mark,.brand-mark{background:var(--brand)!important;color:#fff!i
   #editPanel.mobile-open::-webkit-scrollbar-thumb,
   .ws2-modal-b::-webkit-scrollbar-thumb,#summaryModal .summary-body::-webkit-scrollbar-thumb,
   .mgmt-list::-webkit-scrollbar-thumb{background:rgba(0,105,75,.42);border:0;border-radius:0}
-  .med-tl-scroll::-webkit-scrollbar,.tl-track-wrap::-webkit-scrollbar,
+  .tl-track-wrap::-webkit-scrollbar,
   .ws2-table-wrap::-webkit-scrollbar,.chart-scroll::-webkit-scrollbar{height:5px}
-  .med-tl-scroll::-webkit-scrollbar-thumb,.tl-track-wrap::-webkit-scrollbar-thumb,
+  .tl-track-wrap::-webkit-scrollbar-thumb,
   .ws2-table-wrap::-webkit-scrollbar-thumb,.chart-scroll::-webkit-scrollbar-thumb{
     background:rgba(42,116,128,.45);border:0;border-radius:0;
   }
-  .med-tl-scroll::-webkit-scrollbar-track,.tl-track-wrap::-webkit-scrollbar-track,
+  .tl-track-wrap::-webkit-scrollbar-track,
   .ws2-table-wrap::-webkit-scrollbar-track,.chart-scroll::-webkit-scrollbar-track{
     background:rgba(42,116,128,.08);
   }
@@ -4118,7 +4110,7 @@ header h1 .brand-mark,.brand-mark{background:var(--brand)!important;color:#fff!i
   .med-tl-box:not(.cx-fitview) .med-tl-cat-row,
   .med-tl-box:not(.cx-fitview) .med-tl-label-row{
     height:64px!important;min-height:64px!important;max-height:64px!important;
-    margin:0!important;box-sizing:border-box!important;overflow:hidden!important;
+    margin:0!important;box-sizing:border-box!important;overflow:clip!important;
   }
   .med-tl-box:not(.cx-fitview) .med-tl-barline{
     height:30px!important;margin:0!important;padding:0!important;box-sizing:border-box!important;
@@ -4144,7 +4136,7 @@ header h1 .brand-mark,.brand-mark{background:var(--brand)!important;color:#fff!i
   }
   /* 说明：单行完整药名，12px 可读字号；日期在详情卡里 */
   .med-tl-box:not(.cx-fitview) .med-tl-details{
-    display:block!important;height:26px!important;margin:0!important;overflow:hidden!important;
+    display:block!important;height:26px!important;margin:0!important;overflow:clip!important;
   }
   .med-tl-box:not(.cx-fitview) .med-tl-detail{top:2px!important;padding-right:4px!important}
   .med-tl-box:not(.cx-fitview) .med-tl-detail span{display:none!important}
