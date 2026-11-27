@@ -131,7 +131,12 @@ for (let idx = 0; idx < patients.length; idx++) {
 
   // 所有患者的基础骨健康支持：这是唯一一个所有患者都有的“用药”记录，
   // 让时间轴在低危/观察患者上也有内容，同时符合老年肿瘤患者的常规支持。
-  add(id, diag, cap, 'support', '钙+维生素D', addDays(diag, 30), null, '骨健康基础支持');
+  // 开始日期取首次 PSA（诊断检查的起点），不能从 diag 往回推：diag 通常在
+  // 首次 PSA 之后，倒推出来的支持用药会排到全部病历之前，看着像数据错误。
+  // 这里 diag 传 null 是刻意的——add() 会把早于 diag 的开始日钳到 diag，
+  // 那样又会把首次 PSA 那天开始的用药推后到确诊日。
+  const firstPsa = psa.length ? psa[0].rec_date : null;
+  add(id, null, cap, 'support', '钙+维生素D', firstPsa || addDays(diag, 30), null, '骨健康基础支持');
 
   if (!isObs && !isADT && !isSurgery && !isRT) {
     // 兜底：未知治疗方式只保留基础支持
