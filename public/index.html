@@ -3397,19 +3397,34 @@ async function tlUploadImgs(pid, eid, imgs) {
   await api('/api/patients/' + pid + '/events/' + eid + '/images', { method: 'POST', body: fd });
 }
 
-const CHART_MIN_GAP = 44;
+/* 横轴日期标签是 YY-MM-DD（8 字符）。8.5px 字号下浏览器实测宽 37–39px，
+   8px 字号 35px；统一按 48px 给每个点留位，相邻标签才不会互相压字。
+   之前按 24px 兜底，标签（约 38px）必然重叠，密集随访的患者尤其明显。 */
+const CHART_DATE_GAP = 48;
+
+/* 每个点的最小横向间距：取该曲线里最长的那条日期标签（个别记录是
+   10 字符的完整日期），按 4.9px/字符估算宽度再加 8px 视觉间隙。 */
+function dateLabelGap(arr) {
+  let maxLen = 8;
+  for (let i = 0; i < (arr || []).length; i++) {
+    const d = String((arr[i] && arr[i].date) || '');
+    if (d.length > 2) maxLen = Math.max(maxLen, d.length - 2);
+  }
+  return Math.max(CHART_DATE_GAP, Math.round(maxLen * 4.9) + 8);
+}
 
 /* 曲线公共骨架：返回 { W, xs, yOf, frame(grid/labels/dots 累加器) } 太重，
    这里只共享宽度计算，两个绘制函数各自保持可读。 */
 function chartWidth(n, baseW, pad) {
-  const inner = Math.max(baseW - pad.l - pad.r, CHART_MIN_GAP * (n - 1));
+  const inner = Math.max(baseW - pad.l - pad.r, CHART_DATE_GAP * (n - 1));
   return { W: pad.l + pad.r + inner, xs: inner / (n - 1) };
 }
 
-/* 真实日期时间戳横轴映射（兼顾最小间距防文字重叠） */
+/* 真实日期时间戳横轴映射（按日期比例定位，但每个点至少占一个标签宽度；
+   时间跨度再不均匀，横轴日期也不会叠字，超出卡片宽度时照旧横向滚动） */
 function computeTimeX(arr, baseW, pad) {
   const n = arr.length;
-  const minGap = 36;
+  const minGap = dateLabelGap(arr);
   const inner = Math.max(baseW - pad.l - pad.r, minGap * Math.max(1, n - 1));
   const ms = arr.map(x => Date.parse(String(x.date || '') + 'T00:00:00Z'));
   const valid = ms.every(t => !isNaN(t));
@@ -3418,7 +3433,7 @@ function computeTimeX(arr, baseW, pad) {
     const span = ms[n - 1] - ms[0];
     xs = ms.map(t => pad.l + ((t - ms[0]) / span) * inner);
     for (let i = 1; i < n; i++) {
-      if (xs[i] - xs[i - 1] < 24) xs[i] = xs[i - 1] + 24;
+      if (xs[i] - xs[i - 1] < minGap) xs[i] = xs[i - 1] + minGap;
     }
   } else {
     const step = inner / Math.max(1, n - 1);
