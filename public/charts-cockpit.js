@@ -35,7 +35,20 @@
     parp:      { label: 'PARP/靶向',  color: '#5A4A87' },
     radionuclide: { label: '核素',    color: '#8A5A2B' },
     bone:      { label: '骨保护',     color: '#54766B' },
-    support:   { label: '支持用药',   color: '#8B9A93' }
+    support:   { label: '支持用药',   color: '#8B9A93' },
+    other:     { label: '合并症用药', color: '#7C8B96' }
+  };
+
+  /* 泳道顺序：肿瘤治疗 → 支持 → 合并症。合并症排最后，避免长期慢病用药
+     与抗肿瘤治疗抢视觉焦点，但同样会画出来，医生不必去别处找。 */
+  const LANE_ORDER = ['adt', 'arpi', 'endocrine', 'chemo', 'parp', 'radionuclide', 'bone', 'support', 'other'];
+  /* 兼容历史/前端两套分类名：数据库里可能存 parpi / nuc（新版表单用），
+     泳道用 parp / radionuclide（首版驾驶舱）。不归一化的话，
+     奥拉帕利、氯化镭-223 这类药会整条失踪。 */
+  const LANE_ALIAS = { parpi: 'parp', nuc: 'radionuclide' };
+  const laneMedCat = m => {
+    const c = String((m && m.category) || 'support').toLowerCase();
+    return LANE_ALIAS[c] || c;
   };
 
   /* 单实例驾驶舱状态缓存 */
@@ -51,13 +64,8 @@
     workspace: null
   };
 
-  /* 会画进泳道的用药大类，与下方 laneOrder 严格一致。
-     合并症用药（category 'other'：降压/降糖/他汀/抑酸…）不进任何泳道，
-     只出现在悬浮卡的「当时用药」里；它们若参与时间轴取范围，横轴会被
-     拉到确诊前好几年（PC-106 的氨氯地平起于 2017），整块图左边半屏空白，
-     而那片区域其实什么都不会画。 */
-  const LANE_MED_CATS = ['adt', 'arpi', 'endocrine', 'chemo', 'parp', 'radionuclide', 'bone', 'support'];
-  const laneMedCat = m => String((m && m.category) || 'support').toLowerCase();
+  /* 会画进泳道的用药大类 = 上面的 LANE_ORDER（含合并症用药）。 */
+  const LANE_MED_CATS = LANE_ORDER;
 
   function collectRange(p, w) {
     const all = [];       // 全部可画时间点：决定右端
@@ -162,12 +170,11 @@
     const rads = arr(p.radiationRecords);
     const todayMs = msOf(todayIso());
 
-    /* 泳道分组 */
-    const laneOrder = ['adt', 'arpi', 'endocrine', 'chemo', 'parp', 'radionuclide', 'bone', 'support'];
+    /* 泳道分组（顺序与配色见模块顶部 LANE_ORDER / CAT_META） */
     const lanes = [];
     const hasLocal = !!(p.surgDate || (a && a.surgeryCtx && a.surgeryCtx.since) || rads.length);
     if (hasLocal) lanes.push({ key: '_local', label: '手术/放疗', color: '#1F4658', items: [] });
-    for (const cat of laneOrder) {
+    for (const cat of LANE_ORDER) {
       const items = meds.filter(m => laneMedCat(m) === cat);
       if (items.length) lanes.push({ key: cat, label: (CAT_META[cat] || { label: cat }).label, color: (CAT_META[cat] || { color: '#607d8b' }).color, items });
     }

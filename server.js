@@ -1905,7 +1905,18 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use(express.static(path.join(__dirname, 'public'), { etag: true, maxAge: process.env.NODE_ENV === 'production' ? '5m' : 0 }));
+/* 静态资源缓存策略：
+   - 生产环境 JS/CSS 缓存 5 分钟（index.html 里的 ?v= 版本号负责换新）
+   - HTML 一律 no-cache：它是应用外壳，必须每次向服务端确认版本。
+     只给静态文件设 5 分钟缓存时，发版后 5 分钟内刷新仍会拿到旧页面，
+     医生会以为「改了没上线」。 */
+app.use(express.static(path.join(__dirname, 'public'), {
+  etag: true,
+  maxAge: process.env.NODE_ENV === 'production' ? '5m' : 0,
+  setHeaders: (res, filePath) => {
+    if (/\.html?$/i.test(filePath)) res.setHeader('Cache-Control', 'no-cache');
+  },
+}));
 
 /* ================= 工具函数 ================= */
 /* 日期规范化：只接受 YYYY-MM-DD 且为真实存在的日历日期。

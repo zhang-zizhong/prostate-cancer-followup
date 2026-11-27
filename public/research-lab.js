@@ -359,10 +359,25 @@
     svg += `<text class="pub-axlbl" x="${pad.l + plotW / 2}" y="${H - 10}" text-anchor="middle">Individual Patients (Ranked by Best PSA Response)</text>`;
     svg += `</svg>`;
 
+    /* 药物/方案筛选下拉：把当前队列里真实存在的全部药品与方案列出来，
+       医生直接选，不用手输药名（手输拼错/简写都会静默得到空图）。 */
+    const drugOpts = Array.isArray(data.drugOptions) ? data.drugOptions : [];
+    const regimenOpts = Array.isArray(data.regimenOptions) ? data.regimenOptions : [];
+    const curDrug = ST.wf.drug || '';
+    const seenDrug = new Set(drugOpts.map(o => o.name));
+    const regimenOnly = regimenOpts.filter(o => !seenDrug.has(o.name));
+    const optHtml = o => `<option value="${esc(o.name)}"${o.name === curDrug ? ' selected' : ''}>${esc(o.name)}（${o.count} 例）</option>`;
+    const knownCur = !curDrug || seenDrug.has(curDrug) || regimenOnly.some(o => o.name === curDrug);
+    const wfSelect = `<select id="rlWfDrug" onchange="ResearchLab.setWfDrug()" style="width:320px;max-width:100%">` +
+      `<option value=""${curDrug ? '' : ' selected'}>全部（按一线方案）</option>` +
+      (knownCur ? '' : `<option value="${esc(curDrug)}" selected>${esc(curDrug)}（自定义）</option>`) +
+      (drugOpts.length ? `<optgroup label="药品">${drugOpts.map(optHtml).join('')}</optgroup>` : '') +
+      (regimenOnly.length ? `<optgroup label="方案">${regimenOnly.map(optHtml).join('')}</optgroup>` : '') +
+      `</select>`;
+
     body.innerHTML = `<div class="rl-panel">
       <div class="rl-ctrl-bar">
-        <label>筛选特定药物/方案 <input id="rlWfDrug" type="text" value="${esc(ST.wf.drug)}" onkeydown="if(event.key==='Enter')ResearchLab.setWfDrug()" placeholder="留空=一线方案，或输入 阿比特龙/恩扎卢胺/多西他赛" style="width:280px"></label>
-        <button type="button" class="btn btn-primary btn-sm" onclick="ResearchLab.setWfDrug()">更新瀑布图</button>
+        <label>筛选特定药物/方案 ${wfSelect}</label>
         <div class="rl-exp-group">
           <button type="button" class="btn btn-outline btn-sm" onclick="ChartsCockpit.exportSvg('#rlWfSvg','PSA_Waterfall.svg')">⬇ SVG</button>
           <button type="button" class="btn btn-outline btn-sm" onclick="PubTheme.exportPng('#rlWfSvg','PSA_Waterfall_300dpi.png',3)">⬇ 300DPI PNG</button>
