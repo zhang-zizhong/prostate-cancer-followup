@@ -96,7 +96,8 @@
       { key: 'lt60', label: '<60岁', color: COLOR.blue },
       { key: '60_69', label: '60–69岁', color: COLOR.teal },
       { key: '70_79', label: '70–79岁', color: COLOR.amber },
-      { key: 'ge80', label: '≥80岁', color: COLOR.purple }
+      { key: 'ge80', label: '≥80岁', color: COLOR.purple },
+      { key: 'unknown', label: '未录', color: COLOR.lightGray }
     ],
     lines: [
       { key: '0', label: '0 线', color: COLOR.gray },
@@ -262,8 +263,23 @@
     if (s === '未评估/Mx' || !s) return 'unknown';
     return s;
   }
+  function diagAgeOf(p) {
+    if (!p) return null;
+    if (C.ageAtDiag) return C.ageAtDiag(p);
+    if (p.ageAtDiag != null) return num(p.ageAtDiag);
+    if (p.birth && p.date) {
+      const b = new Date(p.birth + 'T00:00:00Z'), on = new Date(p.date + 'T00:00:00Z');
+      if (!isNaN(b.getTime()) && !isNaN(on.getTime())) {
+        let a = on.getUTCFullYear() - b.getUTCFullYear();
+        const mDiff = on.getUTCMonth() - b.getUTCMonth();
+        if (mDiff < 0 || (mDiff === 0 && on.getUTCDate() < b.getUTCDate())) a--;
+        return a;
+      }
+    }
+    return num(p.age);
+  }
   function ageGroup(p) {
-    const a = p && num(p.age);
+    const a = diagAgeOf(p);
     if (a == null) return 'unknown';
     if (a < 60) return 'lt60';
     if (a < 70) return '60_69';
@@ -438,7 +454,7 @@
     const b0 = diagnosticPsa(p);
     const baseline = !!(p.age != null && p.date && b0 && (p.race || p.ethnicity) && p.familyHistory != null);
     let pathology = false;
-    if (b && b.gleasonPrimary != null && b.gleasonSecondary != null && b.coresTotal != null && b.coresPositive != null && (p.clinicalStage || p.pathologicStage)) {
+    if (b && b.gleasonPrimary != null && b.gleasonSecondary != null && b.coresTotal != null && b.coresPositive != null && (p.clinicalStage || (p.stage && !/^p/i.test(p.stage)))) {
       pathology = true;
       if (rp) {
         pathology = !!(rp.ptnm && rp.marginStatus && rp.marginStatus !== 'unknown' &&
@@ -491,7 +507,7 @@
       cache.set(p.id, a);
       return a;
     };
-    const ages = list.map(p => num(p.age)).filter(v => v != null);
+    const ages = list.map(p => diagAgeOf(p)).filter(v => v != null);
     const psas = list.map(p => { const x = diagnosticPsa(p); return x ? num(x.val) : null; }).filter(v => v != null);
     const fus = list.map(p => followupMonths(p, today)).filter(v => v != null);
     const endpoints = endpointRows(list, aOf);

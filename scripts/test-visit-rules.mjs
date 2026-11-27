@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {
   validateEpisodeInput, validateVisitInput, validateRowInput, validateAdverseEventInput,
   validateSurgeryInput, validateChemoCycleInput, validateComorbidityInput, validateDiseaseStateInput,
-  computeMyelosuppressionGrade, nextVisitNo, missedVisitEstimate
+  computeMyelosuppressionGrade, computeOrganToxicityGrades, computeCharlsonIndex,
+  computeBmi, computeBsaMosteller, nextVisitNo, missedVisitEstimate
 } from '../lib/visit-rules.mjs';
 
 test('治疗段校验：模板/类型/日期/场景', () => {
@@ -75,4 +76,27 @@ test('序号与漏访估算', () => {
   assert.equal(nextVisitNo([{ visitNo: 3 }, { visitNo: 5 }]), 6);
   assert.equal(missedVisitEstimate('2026-01-01', '2026-07-01', 3), 1);
   assert.equal(missedVisitEstimate('2026-01-01', '2026-02-01', 3), 0);
+});
+
+test('M1：CTCAE 5.0 贫血/肝肾毒性、Charlson 指数与 BMI/BSA 自动计算', () => {
+  /* Hb < 80 为 CTCAE 5.0 G3（不再硬判 G4），110 为 G1 */
+  assert.equal(computeMyelosuppressionGrade({ hb: 60 }).grade, 3);
+  assert.equal(computeMyelosuppressionGrade({ hb: 110 }).grade, 1);
+  assert.equal(computeMyelosuppressionGrade({ hb: 125 }).grade, 0);
+
+  const tox = computeOrganToxicityGrades({ alt: 160, tbil: 35, creat: 180, egfr: 38 });
+  assert.equal(tox.hepatic.grade, 2); // ALT 160 = 4x ULN -> G2
+  assert.equal(tox.renal.grade, 2);   // eGFR 38 -> G2
+
+  const cci = computeCharlsonIndex([
+    { diseaseCode: 'myocardial_infarction', status: 'history' },
+    { diseaseCode: 'diabetes', status: 'active', severity: '重度合并器官病变' },
+    { diseaseCode: 'hypertension', status: 'active' }
+  ], 72);
+  assert.equal(cci.cci, 3);      // MI(1) + diabetes severe(2)
+  assert.equal(cci.agePoints, 3); // 70-79岁 -> 3分
+  assert.equal(cci.acci, 6);
+
+  assert.equal(computeBmi(175, 70), 22.9);
+  assert.equal(computeBsaMosteller(175, 70), 1.84);
 });

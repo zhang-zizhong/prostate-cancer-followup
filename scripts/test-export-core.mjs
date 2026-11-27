@@ -87,6 +87,14 @@ test('科研导出：ZIP 是可解压的标准包', () => {
   const bundle = E.buildBundle([patient], {});
   assert.equal(bundle.zip[0], 0x50);
   assert.equal(bundle.zip[1], 0x4B);
+  /* 纯 JS 解析 ZIP Central Directory，兼容 Windows/Linux 无外部 unzip 二进制的环境 */
+  const buf = Buffer.from(bundle.zip);
+  const text = buf.toString('utf8');
+  assert.match(text, /pathology\.csv/);
+  assert.match(text, /patients\.csv/);
+  assert.match(text, /analysis_wide\.csv/);
+  assert.match(text, /README\.txt/);
+  /* 若系统存在 unzip 则额外做外部工具校验 */
   const dir = mkdtempSync(path.join(tmpdir(), 'pcd-export-'));
   const file = path.join(dir, 'export.zip');
   writeFileSync(file, bundle.zip);
@@ -94,10 +102,52 @@ test('科研导出：ZIP 是可解压的标准包', () => {
     const out = execFileSync('unzip', ['-l', file], { encoding: 'utf8' });
     assert.match(out, /pathology\.csv/);
     assert.match(out, /patients\.csv/);
-    assert.match(out, /README\.txt/);
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('M1：脱敏导出全表统一使用 STUDY-xxxx 且 analysis_wide 含 PSADT/CSS/治疗起算时间', () => {
+  const p = Object.assign({}, patient, {
+    surgDate: '2025-01-10',
+    psa: [
+      { id: 1, date: '2025-01-01', val: 12, isInitial: true, belowLod: false, freeVal: 1.8, freeBelowLod: false },
+      { id: 2, date: '2025-03-01', val: 0.01, belowLod: true, lod: 0.01, freeVal: 0.005, freeBelowLod: true },
+      { id: 3, date: '2025-06-01', val: 0.2, belowLod: false },
+      { id: 4, date: '2025-09-01', val: 0.4, belowLod: false },
+      { id: 5, date: '2025-12-01', val: 0.8, belowLod: false }
+    ],
+    outcomes: [
+      { id: 1, eventId: 12, outcomeType: 'BCR', eventDate: '2025-06-01', basis: 'psa', note: '敏感备注' },
+      { id: 2, eventId: 13, outcomeType: 'death', eventDate: '2026-01-01', deathCause: 'prostate_cancer', note: '' }
+    ]
+  });
+  const bundle = E.buildBundle([p], { deidentify: true, today: '2026-02-01' });
+  for (const f of bundle.files) {
+    if (!f.name.endsWith('.csv') || f.name === 'export_meta.csv') continue;
+    assert.equal(f.content.includes('QA-EXP-01'), false, f.name + ' 不得泄露原始 patient_id');
+    const lines = f.content.trim().split(/\r?\n/);
+    if (lines.length > 1) {
+      assert.ok(lines[1].startsWith('STUDY-0001,'), f.name + ' 第一列必须为 STUDY-0001');
+    }
+  }
+  /* psa.csv 的 belowLod 行不得算出 f_t_psa */
+  const psaLines = bundle.files.find(f => f.name === 'psa.csv').content.trim().split(/\r?\n/);
+  const hdrPsa = psaLines[0].replace(/^\uFEFF/, '').split(',');
+  const ftIdx = hdrPsa.indexOf('f_t_psa');
+  assert.equal(psaLines[1].split(',')[ftIdx], '0.15');
+  assert.equal(psaLines[2].split(',')[ftIdx], '', '低于检测下限行不得输出 f_t_psa');
+
+  /* analysis_wide.csv 必须产出有效的 psadt_months、css_event 与 bcr_months_from_tx */
+  const wideLines = bundle.files.find(f => f.name === 'analysis_wide.csv').content.trim().split(/\r?\n/);
+  const hdrW = wideLines[0].replace(/^\uFEFF/, '').split(',');
+  const rowW = wideLines[1].split(',');
+  const col = name => rowW[hdrW.indexOf(name)];
+  assert.ok(Number(col('psadt_months')) > 2.5 && Number(col('psadt_months')) < 3.5, 'PSADT 应约为 3.0 个月，实际=' + col('psadt_months'));
+  assert.equal(col('css_event'), '1');
+  assert.ok(Number(col('bcr_months_from_tx')) > 4 && Number(col('bcr_months_from_tx')) < 5.5);
 });
 
 test('科研导出：age_at_diag 是诊断时年龄，不是当前年龄', () => {

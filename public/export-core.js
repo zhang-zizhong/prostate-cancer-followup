@@ -29,7 +29,11 @@
     return RC.labelOf(RC[listName], v);
   };
   const csvCell = v => {
-    const s = String(v == null ? '' : v);
+    let s = String(v == null ? '' : v);
+    /* 防 Excel CSV 公式注入：以 = + - @ 制表符/回车开头的非纯数字文本前置单引号 */
+    if (/^[=+\-@\t\r]/.test(s) && !/^[-+]?\d+(\.\d+)?$/.test(s)) {
+      s = "'" + s;
+    }
     return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   };
   const table = rows => '\uFEFF' + rows.map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
@@ -51,62 +55,159 @@
     return a;
   }
 
-  function patientRows(patients, opts) {
+  function makeCtx(patients, opts) {
+    const deid = !!(opts && opts.deidentify);
+    const idMap = new Map((patients || []).map((p, i) => [p.id, 'STUDY-' + String(i + 1).padStart(4, '0')]));
+    const pidOf = p => deid ? (idMap.get(p.id) || '') : p.id;
+    const today = (opts && opts.today) || (CC && CC.localToday ? CC.localToday() : new Date().toISOString().slice(0, 10));
+    return { deid, idMap, pidOf, today };
+  }
+
+  function patientRows(patients, opts, ctx) {
     const derived = (opts && opts.derived) || (() => ({}));
-    const rows = [['patient_id', 'name', 'birth_date', 'diag_date', 'age_at_diag', 'clinical_stage', 'pathologic_stage',
+    const c = ctx || makeCtx(patients, opts);
+    const deid = c.deid;
+    const rows = [['patient_id', 'study_id', 'name', 'birth_date', 'diag_date', 'age_at_diag', 'clinical_stage', 'pathologic_stage',
       'clinical_gleason', 'isup', 'risk_strata', 'risk_basis', 'gleason_source', 'pathologic_stage_source',
       'treatment', 'followup_status', 'death_date', 'last_contact', 'ecog', 'charlson', 'bmi', 'smoking',
+      'race', 'ethnicity', 'center_id', 'dre_result', 'main_symptom',
       'family_history', 'research_consent', 'data_sharing',
       'met_count', 'met_extra_pelvis', 'visceral_met', 'oligo_type', 'tumor_burden', 'tumor_burden_basis',
       'owner', 'created_at']];
-    patients.forEach(p => {
+    patients.forEach((p, idx) => {
       const d = derived(p) || {};
       const death = (p.outcomes || []).find(o => o && o.outcomeType === 'death');
-      const lastContact = (CC && CC.lastContact) ? CC.lastContact(p) : '';
+      const lastContact = (CC && CC.lastContact) ? CC.lastContact(p, c.today) : '';
       const isup = (CC && CC.isupOf) ? CC.isupOf(p.gleason) : '';
+      const studyId = c.idMap.get(p.id) || ('STUDY-' + String(idx + 1).padStart(4, '0'));
       rows.push([
-        p.id, p.name, p.birth, p.date, ageAtDiag(p), p.clinicalStage, p.pathologicStage,
+        c.pidOf(p), studyId, deid ? '' : p.name, deid ? '' : p.birth, p.date, ageAtDiag(p),
+        p.clinicalStage, p.pathologicStage,
         p.gleason, isup == null ? '' : isup,
         d.risk || '', d.riskBasis || '', p.gleasonSource || '', p.pathologicStageSource || '',
         p.treatment || '', p.followupStatus || '在访', death ? death.eventDate : '', lastContact || '',
         n(p.ecog), n(p.charlson), n(p.bmi), p.smoking || '',
+        p.race || '', p.ethnicity || '', p.centerId || '', p.dreResult || '', p.mainSymptom || '',
         b(p.familyHistory), b(p.researchConsent), b(p.dataSharing),
         n(p.metCount), tri(p.metExtraPelvis), tri(p.visceralMet), p.oligoType || '',
         d.tumorBurden || '', d.tumorBurdenBasis || '',
-        p.owner || '', p.createdAt || ''
+        deid ? '' : (p.owner || ''), p.createdAt || ''
       ]);
     });
     return rows;
   }
 
-  function psaRows(patients) {
-    const rows = [['patient_id', 'psa_id', 'date', 'value', 'below_lod', 'lod', 'is_initial']];
-    patients.forEach(p => (p.psa || []).forEach(x => rows.push([
-      p.id, x.id, x.date, n(x.val), b(x.belowLod), n(x.lod), b(x.isInitial)
-    ])));
+  function psaRows(patients, opts, ctx) {
+    const c = ctx || makeCtx(patients, opts);
+    const rows = [['patient_id', 'psa_id', 'date', 'value', 'below_lod', 'lod', 'free_value', 'free_below_lod', 'f_t_psa', 'is_initial']];
+    patients.forEach(p => (p.psa || []).forEach(x => {
+      const ft = (!x.belowLod && !x.freeBelowLod && x.freeVal != null && Number(x.val) > 0)
+        ? (Math.round((Number(x.freeVal) / Number(x.val)) * 1000) / 1000)
+        : '';
+      rows.push([
+        c.pidOf(p), x.id, x.date, n(x.val), b(x.belowLod), n(x.lod),
+        n(x.freeVal), b(x.freeBelowLod), ft, b(x.isInitial)
+      ]);
+    }));
     return rows;
   }
 
-  function testoRows(patients) {
+  function monthsDiff(d1, d2) {
+    if (!d1 || !d2) return '';
+    const t1 = Date.parse(String(d1) + 'T00:00:00Z');
+    const t2 = Date.parse(String(d2) + 'T00:00:00Z');
+    if (isNaN(t1) || isNaN(t2) || t2 < t1) return '';
+    return Math.round(((t2 - t1) / (86400000 * 30.4375)) * 10) / 10;
+  }
+
+  /* 患者级科研分析宽表（可直接导入 SPSS / R / Python 做生存与回归分析） */
+  function analysisWideRows(patients, opts, ctx) {
+    const derived = (opts && opts.derived) || (() => ({}));
+    const c = ctx || makeCtx(patients, opts);
+    const rows = [[
+      'patient_id', 'study_id', 'age_at_diag', 'diag_date', 'surg_date', 'rt_end_date', 'adt_start_date',
+      'clinical_stage', 'pathologic_stage',
+      'gleason', 'isup', 'risk_strata', 'tumor_burden', 'baseline_psa', 'nadir_psa', 'latest_psa',
+      'psadt_months', 'psav_yr', 'latest_testo_ngdl', 'castrate_achieved', 'treatment_lines_count',
+      'os_event', 'css_event', 'os_months',
+      'bcr_event', 'bcr_auto_flag', 'bcr_months', 'bcr_months_from_tx',
+      'crpc_event', 'crpc_auto_flag', 'crpc_months', 'crpc_months_from_adt',
+      'met_event', 'met_months'
+    ]];
+    patients.forEach((p, idx) => {
+      const d = derived(p) || {};
+      const a = (CC && CC.assess) ? CC.assess(p, c.today) : null;
+      const studyId = c.idMap.get(p.id) || ('STUDY-' + String(idx + 1).padStart(4, '0'));
+      const psas = (p.psa || []).slice().sort((x, y) => String(x.date).localeCompare(String(y.date)));
+      const initPsa = psas.find(x => x.isInitial) || psas[0] || null;
+      const latestPsa = psas.length ? psas[psas.length - 1] : null;
+      const nadirVal = (a && a.nadir != null)
+        ? a.nadir
+        : (psas.length ? Math.min(...psas.map(x => Number(x.val)).filter(v => !isNaN(v))) : '');
+      const tests = (p.testo || []).slice().sort((x, y) => String(x.date).localeCompare(String(y.date)));
+      const latestTesto = tests.length ? tests[tests.length - 1] : null;
+      const outcomes = p.outcomes || [];
+      const death = outcomes.find(o => o && o.outcomeType === 'death');
+      const lost = outcomes.find(o => o && o.outcomeType === 'lost');
+      const bcr = outcomes.find(o => o && o.outcomeType === 'BCR');
+      const crpc = outcomes.find(o => o && o.outcomeType === 'CRPC');
+      const met = outcomes.find(o => o && o.outcomeType === 'metastasis');
+      const lastC = (lost && (lost.lastContactDate || lost.eventDate)) ||
+        ((CC && CC.lastContact) ? CC.lastContact(p, c.today) : (latestPsa ? latestPsa.date : ''));
+      const isup = (CC && CC.isupOf) ? CC.isupOf(p.gleason) : '';
+      const psadtVal = a && a.psadt != null ? Math.round(a.psadt * 10) / 10 : '';
+      const psavVal = a && a.psav != null ? Math.round(a.psav * 100) / 100 : '';
+      const surgDate = (a && a.surgeryCtx && a.surgeryCtx.since) || p.surgDate || '';
+      const rtEndDate = (a && a.rtCtx && a.rtCtx.since) || p.rtEndDate || '';
+      const adtStartDate = (a && a.adtStart) || p.adtStartDate || '';
+      const osEnd = death ? death.eventDate : lastC;
+      const txStartForBcr = surgDate || rtEndDate || p.date || '';
+      const bcrEnd = bcr ? bcr.eventDate : osEnd;
+      const crpcEnd = crpc ? crpc.eventDate : osEnd;
+      const cssEvent = death && death.deathCause === 'prostate_cancer' ? 1 : 0;
+      const bcrAuto = a && a.bcrConfirmed ? 1 : 0;
+      const crpcAuto = a && a.disease && a.disease.code === 'crpc' ? 1 : 0;
+      rows.push([
+        c.pidOf(p), studyId, ageAtDiag(p), p.date || '', surgDate, rtEndDate, adtStartDate,
+        p.clinicalStage || '', p.pathologicStage || '',
+        p.gleason || '', isup == null ? '' : isup, d.risk || (a && a.strata ? a.strata.strata : ''),
+        d.tumorBurden || (CC && CC.tumorBurden ? CC.tumorBurden(p).label : ''),
+        initPsa ? n(initPsa.val) : '', nadirVal === Infinity ? '' : nadirVal, latestPsa ? n(latestPsa.val) : '',
+        psadtVal, psavVal,
+        latestTesto ? n(latestTesto.val) : '',
+        latestTesto ? (Number(latestTesto.val) < 50 ? 1 : 0) : '',
+        (p.treatmentLines || []).length,
+        death ? 1 : 0, cssEvent, monthsDiff(p.date, osEnd),
+        bcr ? 1 : 0, bcrAuto, monthsDiff(p.date, bcrEnd), txStartForBcr ? monthsDiff(txStartForBcr, bcrEnd) : '',
+        crpc ? 1 : 0, crpcAuto, monthsDiff(p.date, crpcEnd), adtStartDate ? monthsDiff(adtStartDate, crpcEnd) : '',
+        met ? 1 : 0, monthsDiff(p.date, met ? met.eventDate : osEnd)
+      ]);
+    });
+    return rows;
+  }
+
+  function testoRows(patients, ctx) {
+    const c = ctx || makeCtx(patients);
     const rows = [['patient_id', 'testo_id', 'date', 'value_ngdl', 'entered_value', 'unit', 'assay_method', 'lab', 'sample_time']];
     patients.forEach(p => (p.testo || []).forEach(x => rows.push([
-      p.id, x.id, x.date, n(x.val), n(x.enteredVal), x.unit || 'ng/dl', x.assayMethod || '', x.lab || '', x.sampleTime || ''
+      c.pidOf(p), x.id, x.date, n(x.val), n(x.enteredVal), x.unit || 'ng/dl', x.assayMethod || '', x.lab || '', x.sampleTime || ''
     ])));
     return rows;
   }
 
-  function pathologyRows(patients) {
+  function pathologyRows(patients, ctx) {
+    const c = ctx || makeCtx(patients);
     const rows = [['patient_id', 'pathology_id', 'event_id', 'specimen_type', 'specimen_label', 'report_date',
       'cores_total', 'cores_positive', 'cores_positive_pct', 'gleason_primary', 'gleason_secondary', 'gleason_total',
       'isup', 'ptnm', 'margin_status', 'margin_site', 'ece', 'svi', 'ln_positive', 'ln_examined',
       'idc_p', 'cribriform', 'dac', 'nepc', 'nepc_detail', 'pni', 'tumor_volume_pct', 'tumor_cell_pct',
       'is_primary', 'notes']];
     patients.forEach(p => (p.pathologyReports || []).forEach(x => rows.push([
-      p.id, x.id, x.eventId || '', x.specimenType, labelOf('SPECIMEN_TYPES', x.specimenType), x.reportDate,
+      c.pidOf(p), x.id, x.eventId || '', x.specimenType, labelOf('SPECIMEN_TYPES', x.specimenType), x.reportDate,
       n(x.coresTotal), n(x.coresPositive), n(x.coresPositivePct), n(x.gleasonPrimary), n(x.gleasonSecondary), n(x.gleasonTotal),
       n(x.isup), x.ptnm || '', x.marginStatus || '', x.marginSite || '', b(x.ece), b(x.svi), n(x.lnPositive), n(x.lnExamined),
       b(x.idcP), b(x.cribriform), b(x.dac), b(x.nepc), x.nepcDetail || '', b(x.pni), n(x.tumorVolumePct), n(x.tumorCellPct),
-      b(x.isPrimary), x.notes || ''
+      b(x.isPrimary), c.deid ? '' : (x.notes || '')
     ])));
     return rows;
   }
@@ -128,110 +229,121 @@
     if (psa == null) return '';
     return (Math.round((psa / v) * 100) / 100).toFixed(2);
   }
-  function imagingRows(patients) {
+  function imagingRows(patients, ctx) {
+    const c = ctx || makeCtx(patients);
     const rows = [['patient_id', 'imaging_id', 'event_id', 'modality', 'modality_label', 'study_date', 'region',
       'lesion_count', 'metastatic_sites', 'metastatic_sites_label', 'extra_pelvic', 'new_lesion', 'pirads',
       'psma_positive', 'psma_suvmax', 'psma_lesion_count', 'recist', 'pcwg', 'flare', 'oligo_status', 'is_current', 'notes',
       'prostate_volume_ml', 'dim_transverse_cm', 'dim_ap_cm', 'dim_cranial_cm', 'psad']];
     patients.forEach(p => (p.imagingStudies || []).forEach(x => rows.push([
-      p.id, x.id, x.eventId || '', x.modality, labelOf('IMAGING_MODALITIES', x.modality), x.studyDate, x.region || '',
+      c.pidOf(p), x.id, x.eventId || '', x.modality, labelOf('IMAGING_MODALITIES', x.modality), x.studyDate, x.region || '',
       n(x.lesionCount), x.metastaticSites || '', sitesText(x.metastaticSites), b(x.extraPelvic), b(x.newLesion), n(x.pirads),
-      b(x.psmaPositive), n(x.psmaSuvmax), n(x.psmaLesionCount), x.recist || '', x.pcwg || '', b(x.flare), x.oligoStatus || '', b(x.isCurrent), x.notes || '',
+      b(x.psmaPositive), n(x.psmaSuvmax), n(x.psmaLesionCount), x.recist || '', x.pcwg || '', b(x.flare), x.oligoStatus || '', b(x.isCurrent), c.deid ? '' : (x.notes || ''),
       n(x.prostateVolumeMl), n(x.dimTransverseCm), n(x.dimApCm), n(x.dimCranialCm), psadAt(p.psa, x.studyDate, x.prostateVolumeMl)
     ])));
     return rows;
   }
 
-  function radiationRows(patients) {
+  function radiationRows(patients, ctx) {
+    const c = ctx || makeCtx(patients);
     const rows = [['patient_id', 'radiation_id', 'event_id', 'rt_type', 'rt_type_label', 'start_date', 'end_date',
       'dose_gy', 'fractions', 'target', 'target_label', 'concurrent_adt', 'adt_duration_months', 'technique', 'toxicity_grade', 'is_current', 'notes']];
     patients.forEach(p => (p.radiationRecords || []).forEach(x => rows.push([
-      p.id, x.id, x.eventId || '', x.rtType, labelOf('RT_TYPES', x.rtType), x.startDate, x.endDate || '',
+      c.pidOf(p), x.id, x.eventId || '', x.rtType, labelOf('RT_TYPES', x.rtType), x.startDate, x.endDate || '',
       n(x.doseGy), n(x.fractions), x.target || '', labelOf('RT_TARGETS', x.target), b(x.concurrentAdt), n(x.adtDurationMonths),
-      x.technique || '', x.toxicityGrade || '', b(x.isCurrent), x.notes || ''
+      x.technique || '', x.toxicityGrade || '', b(x.isCurrent), c.deid ? '' : (x.notes || '')
     ])));
     return rows;
   }
 
-  function outcomeRows(patients) {
+  function outcomeRows(patients, ctx) {
+    const c = ctx || makeCtx(patients);
     const rows = [['patient_id', 'outcome_id', 'event_id', 'outcome_type', 'outcome_label', 'event_date', 'subtype', 'basis',
       'psa_value', 'imaging_negative', 'metastatic_sites', 'metastatic_sites_label', 'lesion_count', 'oligo_status',
       'death_cause', 'lost_reason', 'last_contact_date', 'note']];
     patients.forEach(p => (p.outcomes || []).forEach(x => rows.push([
-      p.id, x.id, x.eventId || '', x.outcomeType, labelOf('OUTCOME_TYPES', x.outcomeType), x.eventDate, x.subtype || '', x.basis || '',
+      c.pidOf(p), x.id, x.eventId || '', x.outcomeType, labelOf('OUTCOME_TYPES', x.outcomeType), x.eventDate, x.subtype || '', x.basis || '',
       n(x.psaValue), b(x.imagingNegative), x.metastaticSites || '', sitesText(x.metastaticSites), n(x.lesionCount), x.oligoStatus || '',
-      x.deathCause || '', x.lostReason || '', x.lastContactDate || '', x.note || ''
+      x.deathCause || '', x.lostReason || '', x.lastContactDate || '', c.deid ? '' : (x.note || '')
     ])));
     return rows;
   }
 
-  function treatmentRows(patients) {
+  function treatmentRows(patients, ctx) {
+    const c = ctx || makeCtx(patients);
     const lines = [['patient_id', 'line_id', 'line_no', 'setting', 'regimen', 'start_date', 'end_date', 'stop_reason', 'stop_reason_code', 'response', 'response_code']];
     const agents = [['patient_id', 'line_id', 'agent_id', 'drug', 'dose', 'schedule', 'start_date', 'end_date']];
     patients.forEach(p => (p.treatmentLines || []).forEach(l => {
-      lines.push([p.id, l.id, l.lineNo, l.setting || '', l.regimen || '', l.startDate || '', l.endDate || '',
+      lines.push([c.pidOf(p), l.id, l.lineNo, l.setting || '', l.regimen || '', l.startDate || '', l.endDate || '',
         l.stopReason || '', l.stopReasonCode || '', l.response || '', l.responseCode || '']);
-      (l.agents || []).forEach(a => agents.push([p.id, l.id, a.id, a.drug || '', a.dose || '', a.schedule || '', a.startDate || '', a.endDate || '']));
+      (l.agents || []).forEach(a => agents.push([c.pidOf(p), l.id, a.id, a.drug || '', a.dose || '', a.schedule || '', a.startDate || '', a.endDate || '']));
     }));
     return { lines, agents };
   }
 
-  function medicationRows(patients) {
+  function medicationRows(patients, ctx) {
+    const c = ctx || makeCtx(patients);
     const rows = [['patient_id', 'medication_id', 'category', 'drug', 'start_date', 'end_date', 'dose', 'schedule', 'line_id', 'source', 'notes']];
-    patients.forEach(p => (p.medications || []).forEach(x => rows.push([p.id, x.id, x.category, x.drug, x.startDate, x.endDate || '', x.dose || '', x.schedule || '', x.lineId || '', x.source || '', x.notes || ''])));
+    patients.forEach(p => (p.medications || []).forEach(x => rows.push([c.pidOf(p), x.id, x.category, x.drug, x.startDate, x.endDate || '', x.dose || '', x.schedule || '', x.lineId || '', x.source || '', c.deid ? '' : (x.notes || '')])));
     return rows;
   }
 
-  function clinicalRecordRows(patients) {
+  function clinicalRecordRows(patients, ctx) {
+    const c = ctx || makeCtx(patients);
     const rows = [['patient_id', 'record_id', 'category', 'item', 'date', 'value', 'unit', 'status', 'note']];
-    patients.forEach(p => (p.clinicalRecords || []).forEach(x => rows.push([p.id, x.id, x.category, x.item, x.date, n(x.val), x.unit || '', x.status || '', x.note || ''])));
+    patients.forEach(p => (p.clinicalRecords || []).forEach(x => rows.push([c.pidOf(p), x.id, x.category, x.item, x.date, n(x.val), x.unit || '', x.status || '', c.deid ? '' : (x.note || '')])));
     return rows;
   }
 
-  function labValueRows(patients) {
+  function labValueRows(patients, ctx) {
+    const c = ctx || makeCtx(patients);
     const rows = [['patient_id', 'lab_id', 'date', 'item_code', 'item', 'value', 'unit', 'lab', 'method', 'ref_range', 'flag', 'note', 'source']];
     patients.forEach(p => (p.labValues || []).forEach(x => rows.push([
-      p.id, x.id, x.date, x.itemCode, x.item || x.itemCode, n(x.value), x.unit || '',
-      x.lab || '', x.method || '', x.refRange || '', x.flag || '', x.note || '', x.source || ''
+      c.pidOf(p), x.id, x.date, x.itemCode, x.item || x.itemCode, n(x.value), x.unit || '',
+      x.lab || '', x.method || '', x.refRange || '', x.flag || '', c.deid ? '' : (x.note || ''), x.source || ''
     ])));
     return rows;
   }
 
-  function eventRows(patients) {
+  function eventRows(patients, ctx) {
+    const c = ctx || makeCtx(patients);
     const rows = [['patient_id', 'event_id', 'date', 'type', 'gleason', 'stage', 'is_surgery', 'psa_record_id', 'testo_record_id', 'lab_record_id', 'structured_kind', 'notes']];
     patients.forEach(p => (p.events || []).forEach(x => rows.push([
-      p.id, x.id, x.date, x.type, x.gleason || '', x.stage || '', b(x.isSurgery),
+      c.pidOf(p), x.id, x.date, x.type, x.gleason || '', x.stage || '', b(x.isSurgery),
       x.psaRecordId || '', x.testoRecordId || '', x.labRecordId || '',
-      x.structured ? x.structured.kind : '', x.notes || ''
+      x.structured ? x.structured.kind : '', c.deid ? '' : (x.notes || '')
     ])));
     return rows;
   }
 
-  function specimenRows(patients) {
+  function specimenRows(patients, ctx) {
+    const c = ctx || makeCtx(patients);
     const rows = [['patient_id', 'specimen_id', 'sample_type', 'sample_label', 'collection_date', 'timepoint', 'treatment_status',
       'storage', 'tumor_cell_pct', 'nucleic_quality', 'library_id', 'biobank_id', 'notes']];
     patients.forEach(p => (p.specimens || []).forEach(x => rows.push([
-      p.id, x.id, x.sampleType, labelOf('SAMPLE_TYPES', x.sampleType), x.collectionDate, x.timepoint || '', x.treatmentStatus || '',
-      x.storage || '', n(x.tumorCellPct), x.nucleicQuality || '', x.libraryId || '', x.biobankId || '', x.notes || ''
+      c.pidOf(p), x.id, x.sampleType, labelOf('SAMPLE_TYPES', x.sampleType), x.collectionDate, x.timepoint || '', x.treatmentStatus || '',
+      x.storage || '', n(x.tumorCellPct), x.nucleicQuality || '', x.libraryId || '', x.biobankId || '', c.deid ? '' : (x.notes || '')
     ])));
     return rows;
   }
 
-  function genomicRows(patients) {
+  function genomicRows(patients, ctx) {
+    const c = ctx || makeCtx(patients);
     const rows = [['patient_id', 'genomic_id', 'specimen_id', 'test_type', 'test_date', 'lab', 'platform', 'genes',
       'hrr_status', 'msi_status', 'tmb_value', 'ar_status', 'tp53_status', 'pten_status', 'rb1_status', 'result_summary', 'notes']];
     patients.forEach(p => (p.genomicTests || []).forEach(x => rows.push([
-      p.id, x.id, x.specimenId || '', x.testType, x.testDate, x.lab || '', x.platform || '', x.genes || '',
+      c.pidOf(p), x.id, x.specimenId || '', x.testType, x.testDate, x.lab || '', x.platform || '', x.genes || '',
       x.hrrStatus || '', x.msiStatus || '', n(x.tmbValue), x.arStatus || '', x.tp53Status || '', x.ptenStatus || '', x.rb1Status || '',
-      x.resultSummary || '', x.notes || ''
+      x.resultSummary || '', c.deid ? '' : (x.notes || '')
     ])));
     return rows;
   }
 
-  function ihcRows(patients) {
+  function ihcRows(patients, ctx) {
+    const c = ctx || makeCtx(patients);
     const rows = [['patient_id', 'ihc_id', 'specimen_id', 'marker', 'result', 'percent', 'intensity', 'test_date', 'lab', 'notes']];
     patients.forEach(p => (p.ihcResults || []).forEach(x => rows.push([
-      p.id, x.id, x.specimenId || '', x.marker, x.result, n(x.percent), x.intensity || '', x.testDate || '', x.lab || '', x.notes || ''
+      c.pidOf(p), x.id, x.specimenId || '', x.marker, x.result, n(x.percent), x.intensity || '', x.testDate || '', x.lab || '', c.deid ? '' : (x.notes || '')
     ])));
     return rows;
   }
@@ -239,133 +351,144 @@
 
   function workspaceOf(p) { return (p && p.workspace) || {}; }
 
-  function episodeRows(patients) {
+  function episodeRows(patients, ctx) {
+    const c = ctx || makeCtx(patients);
     const rows = [['patient_id', 'episode_id', 'episode_type', 'template_code', 'label', 'intent', 'line_id',
       'guideline_scenario', 'guideline_option_id', 'recommendation_level', 'guideline_ref', 'start_date', 'end_date',
       'status', 'stop_reason_code', 'followup_interval_days', 'source', 'notes']];
     patients.forEach(p => (workspaceOf(p).episodes || []).forEach(x => rows.push([
-      p.id, x.id, x.episodeType, x.templateCode, x.label || '', x.intent || '', x.lineId || '',
+      c.pidOf(p), x.id, x.episodeType, x.templateCode, x.label || '', x.intent || '', x.lineId || '',
       x.guidelineScenario || '', x.guidelineOptionId || '', x.recommendationLevel || '', x.guidelineRef || '',
-      x.startDate, x.endDate || '', x.status, x.stopReasonCode || '', x.followupIntervalDays || '', x.source || '', x.notes || ''
+      x.startDate, x.endDate || '', x.status, x.stopReasonCode || '', x.followupIntervalDays || '', x.source || '', c.deid ? '' : (x.notes || '')
     ])));
     return rows;
   }
 
-  function visitRows(patients) {
+  function visitRows(patients, ctx) {
+    const c = ctx || makeCtx(patients);
     const rows = [['patient_id', 'visit_id', 'visit_date', 'visit_type', 'department', 'physician', 'ecog', 'pain_nrs',
       'summary', 'next_plan', 'next_visit_date', 'mdt_participants', 'mdt_conclusion', 'source', 'status']];
     patients.forEach(p => (workspaceOf(p).visits || []).forEach(x => rows.push([
-      p.id, x.id, x.visitDate, x.visitType, x.department || '', x.physician || '', x.ecog == null ? '' : x.ecog,
-      x.painNrs == null ? '' : x.painNrs, x.summary || '', x.nextPlan || '', x.nextVisitDate || '',
-      x.mdtParticipants || '', x.mdtConclusion || '', x.source || '', x.status || ''
+      c.pidOf(p), x.id, x.visitDate, x.visitType, x.department || '', c.deid ? '' : (x.physician || ''), x.ecog == null ? '' : x.ecog,
+      x.painNrs == null ? '' : x.painNrs, c.deid ? '' : (x.summary || ''), c.deid ? '' : (x.nextPlan || ''), x.nextVisitDate || '',
+      c.deid ? '' : (x.mdtParticipants || ''), c.deid ? '' : (x.mdtConclusion || ''), x.source || '', x.status || ''
     ])));
     return rows;
   }
 
-  function visitRowRows(patients) {
+  function visitRowRows(patients, ctx) {
+    const c = ctx || makeCtx(patients);
     const rows = [['patient_id', 'row_id', 'visit_id', 'episode_id', 'visit_no', 'row_type', 'overall_response', 'response_basis',
       'psa_response', 'imaging_response', 'clinical_response', 'ecog', 'pain_nrs', 'symptom_status', 'summary', 'notes', 'next_visit_date']];
     patients.forEach(p => (workspaceOf(p).rows || []).forEach(x => rows.push([
-      p.id, x.id, x.visitId, x.episodeId, x.visitNo == null ? '' : x.visitNo, x.rowType, x.overallResponse, x.responseBasis,
+      c.pidOf(p), x.id, x.visitId, x.episodeId, x.visitNo == null ? '' : x.visitNo, x.rowType, x.overallResponse, x.responseBasis,
       x.psaResponse || '', x.imagingResponse || '', x.clinicalResponse || '', x.ecog == null ? '' : x.ecog,
-      x.painNrs == null ? '' : x.painNrs, x.symptomStatus || '', x.summary || '', x.notes || '', x.nextVisitDate || ''
+      x.painNrs == null ? '' : x.painNrs, x.symptomStatus || '', c.deid ? '' : (x.summary || ''), c.deid ? '' : (x.notes || ''), x.nextVisitDate || ''
     ])));
     return rows;
   }
 
-  function adverseEventRows(patients) {
+  function adverseEventRows(patients, ctx) {
+    const c = ctx || makeCtx(patients);
     const rows = [['patient_id', 'ae_id', 'visit_id', 'episode_row_id', 'chemo_cycle_id', 'episode_id', 'term_code', 'term_label',
       'grade', 'ctcae_version', 'grade_basis', 'onset_date', 'resolution_date', 'recovery_status', 'aux_meds', 'management',
       'action', 'causality', 'notes']];
     patients.forEach(p => (workspaceOf(p).adverseEvents || []).forEach(x => rows.push([
-      p.id, x.id, x.visitId || '', x.episodeRowId || '', x.chemoCycleId || '', x.episodeId || '', x.termCode, x.termLabel,
+      c.pidOf(p), x.id, x.visitId || '', x.episodeRowId || '', x.chemoCycleId || '', x.episodeId || '', x.termCode, x.termLabel,
       x.grade == null ? '' : x.grade, x.ctcaeVersion || '', x.gradeBasis || '', x.onsetDate || '', x.resolutionDate || '',
-      x.recoveryStatus || '', x.auxMeds || '', x.management || '', x.action || '', x.causality || '', x.notes || ''
+      x.recoveryStatus || '', x.auxMeds || '', x.management || '', x.action || '', x.causality || '', c.deid ? '' : (x.notes || '')
     ])));
     return rows;
   }
 
-  function surgeryRows(patients) {
+  function surgeryRows(patients, ctx) {
+    const c = ctx || makeCtx(patients);
     const rows = [['patient_id', 'surgery_id', 'episode_id', 'surgery_date', 'surgeon', 'procedure', 'approach', 'nerve_sparing',
       'ln_dissection', 'ln_examined_left', 'ln_positive_left', 'ln_examined_right', 'ln_positive_right',
       'catheter_days', 'drain_days', 'complications', 'complication_management', 'conversion', 'blood_loss_ml', 'hospital_days', 'notes']];
     patients.forEach(p => (workspaceOf(p).surgeryRecords || []).forEach(x => rows.push([
-      p.id, x.id, x.episodeId || '', x.surgeryDate, x.surgeon || '', x.procedure || '', x.approach || '', x.nerveSparing || '',
+      c.pidOf(p), x.id, x.episodeId || '', x.surgeryDate, c.deid ? '' : (x.surgeon || ''), x.procedure || '', x.approach || '', x.nerveSparing || '',
       x.lnDissection || '', x.lnExaminedLeft == null ? '' : x.lnExaminedLeft, x.lnPositiveLeft == null ? '' : x.lnPositiveLeft,
       x.lnExaminedRight == null ? '' : x.lnExaminedRight, x.lnPositiveRight == null ? '' : x.lnPositiveRight,
       x.catheterDays == null ? '' : x.catheterDays, x.drainDays == null ? '' : x.drainDays,
       (x.complications || []).join('|'), x.complicationManagement || '', b(x.conversion),
-      x.bloodLossMl == null ? '' : x.bloodLossMl, x.hospitalDays == null ? '' : x.hospitalDays, x.notes || ''
+      x.bloodLossMl == null ? '' : x.bloodLossMl, x.hospitalDays == null ? '' : x.hospitalDays, c.deid ? '' : (x.notes || '')
     ])));
     return rows;
   }
 
-  function chemoRows(patients) {
+  function chemoRows(patients, ctx) {
+    const c = ctx || makeCtx(patients);
     const rows = [['patient_id', 'cycle_id', 'episode_id', 'line_id', 'cycle_no', 'cycle_date', 'regimen', 'agents_json',
       'bsa', 'planned_dose', 'actual_dose', 'dose_reduction_pct', 'delay_days', 'delay_reason', 'gcsf', 'ecog', 'next_cycle_date', 'notes']];
     patients.forEach(p => (workspaceOf(p).chemoCycles || []).forEach(x => rows.push([
-      p.id, x.id, x.episodeId, x.lineId || '', x.cycleNo, x.cycleDate, x.regimen || '', JSON.stringify(x.agents || []),
+      c.pidOf(p), x.id, x.episodeId, x.lineId || '', x.cycleNo, x.cycleDate, x.regimen || '', JSON.stringify(x.agents || []),
       x.bsa == null ? '' : x.bsa, x.plannedDose || '', x.actualDose || '', x.doseReductionPct == null ? '' : x.doseReductionPct,
       x.delayDays == null ? '' : x.delayDays, x.delayReason || '', b(x.gcsf), x.ecog == null ? '' : x.ecog,
-      x.nextCycleDate || '', x.notes || ''
+      x.nextCycleDate || '', c.deid ? '' : (x.notes || '')
     ])));
     return rows;
   }
 
-  function administrationRows(patients) {
+  function administrationRows(patients, ctx) {
+    const c = ctx || makeCtx(patients);
     const rows = [['patient_id', 'administration_id', 'medication_id', 'episode_id', 'admin_date', 'drug', 'dose', 'route', 'site', 'lot', 'next_due_date', 'notes']];
     patients.forEach(p => (workspaceOf(p).administrations || []).forEach(x => rows.push([
-      p.id, x.id, x.medicationId || '', x.episodeId || '', x.adminDate, x.drug, x.dose || '', x.route || '', x.site || '', x.lot || '',
-      x.nextDueDate || '', x.notes || ''
+      c.pidOf(p), x.id, x.medicationId || '', x.episodeId || '', x.adminDate, x.drug, x.dose || '', x.route || '', x.site || '', x.lot || '',
+      x.nextDueDate || '', c.deid ? '' : (x.notes || '')
     ])));
     return rows;
   }
 
-  function comorbidityRows(patients) {
+  function comorbidityRows(patients, ctx) {
+    const c = ctx || makeCtx(patients);
     const rows = [['patient_id', 'comorbidity_id', 'system', 'disease_code', 'disease_label', 'status', 'severity', 'diagnosed_date', 'notes']];
     patients.forEach(p => (workspaceOf(p).comorbidities || []).forEach(x => rows.push([
-      p.id, x.id, x.system || '', x.diseaseCode, x.diseaseLabel || '', x.status, x.severity || '', x.diagnosedDate || '', x.notes || ''
+      c.pidOf(p), x.id, x.system || '', x.diseaseCode, x.diseaseLabel || '', x.status, x.severity || '', x.diagnosedDate || '', c.deid ? '' : (x.notes || '')
     ])));
     return rows;
   }
 
-  function diseaseStateRows(patients) {
+  function diseaseStateRows(patients, ctx) {
+    const c = ctx || makeCtx(patients);
     const rows = [['patient_id', 'state_id', 'state_code', 'state_label', 'since_date', 'basis', 'status', 'is_current', 'confirmed_at']];
     patients.forEach(p => (workspaceOf(p).diseaseStates || []).forEach(x => rows.push([
-      p.id, x.id, x.stateCode, x.stateLabel || '', x.sinceDate, x.basis || '', x.status, b(x.isCurrent), x.confirmedAt || ''
+      c.pidOf(p), x.id, x.stateCode, x.stateLabel || '', x.sinceDate, x.basis || '', x.status, b(x.isCurrent), x.confirmedAt || ''
     ])));
     return rows;
   }
 
   function buildBundle(patients, opts) {
     const ps = patients || [];
-    const tx = treatmentRows(ps);
+    const ctx = makeCtx(ps, opts);
+    const tx = treatmentRows(ps, ctx);
     const files = [
-      { name: 'patients.csv', content: table(patientRows(ps, opts)) },
-      { name: 'psa.csv', content: table(psaRows(ps)) },
-      { name: 'testosterone.csv', content: table(testoRows(ps)) },
-      { name: 'pathology.csv', content: table(pathologyRows(ps)) },
-      { name: 'imaging.csv', content: table(imagingRows(ps)) },
-      { name: 'radiation.csv', content: table(radiationRows(ps)) },
-      { name: 'outcomes.csv', content: table(outcomeRows(ps)) },
+      { name: 'patients.csv', content: table(patientRows(ps, opts, ctx)) },
+      { name: 'analysis_wide.csv', content: table(analysisWideRows(ps, opts, ctx)) },
+      { name: 'psa.csv', content: table(psaRows(ps, opts, ctx)) },
+      { name: 'testosterone.csv', content: table(testoRows(ps, ctx)) },
+      { name: 'pathology.csv', content: table(pathologyRows(ps, ctx)) },
+      { name: 'imaging.csv', content: table(imagingRows(ps, ctx)) },
+      { name: 'radiation.csv', content: table(radiationRows(ps, ctx)) },
+      { name: 'outcomes.csv', content: table(outcomeRows(ps, ctx)) },
       { name: 'treatment_lines.csv', content: table(tx.lines) },
       { name: 'treatment_agents.csv', content: table(tx.agents) },
-      { name: 'medications.csv', content: table(medicationRows(ps)) },
-      { name: 'clinical_records.csv', content: table(clinicalRecordRows(ps)) },
-      { name: 'lab_values.csv', content: table(labValueRows(ps)) },
-      { name: 'events.csv', content: table(eventRows(ps)) },
-      { name: 'specimens.csv', content: table(specimenRows(ps)) },
-      { name: 'genomic_tests.csv', content: table(genomicRows(ps)) },
-      { name: 'ihc_results.csv', content: table(ihcRows(ps)) },
-      { name: 'treatment_episodes.csv', content: table(episodeRows(ps)) },
-      { name: 'visits.csv', content: table(visitRows(ps)) },
-      { name: 'visit_episode_rows.csv', content: table(visitRowRows(ps)) },
-      { name: 'adverse_events.csv', content: table(adverseEventRows(ps)) },
-      { name: 'surgery_records.csv', content: table(surgeryRows(ps)) },
-      { name: 'chemo_cycles.csv', content: table(chemoRows(ps)) },
-      { name: 'medication_administrations.csv', content: table(administrationRows(ps)) },
-      { name: 'comorbidities.csv', content: table(comorbidityRows(ps)) },
-      { name: 'disease_states.csv', content: table(diseaseStateRows(ps)) },
+      { name: 'medications.csv', content: table(medicationRows(ps, ctx)) },
+      { name: 'clinical_records.csv', content: table(clinicalRecordRows(ps, ctx)) },
+      { name: 'lab_values.csv', content: table(labValueRows(ps, ctx)) },
+      { name: 'events.csv', content: table(eventRows(ps, ctx)) },
+      { name: 'specimens.csv', content: table(specimenRows(ps, ctx)) },
+      { name: 'genomic_tests.csv', content: table(genomicRows(ps, ctx)) },
+      { name: 'ihc_results.csv', content: table(ihcRows(ps, ctx)) },
+      { name: 'treatment_episodes.csv', content: table(episodeRows(ps, ctx)) },
+      { name: 'visits.csv', content: table(visitRows(ps, ctx)) },
+      { name: 'visit_episode_rows.csv', content: table(visitRowRows(ps, ctx)) },
+      { name: 'adverse_events.csv', content: table(adverseEventRows(ps, ctx)) },
+      { name: 'surgery_records.csv', content: table(surgeryRows(ps, ctx)) },
+      { name: 'chemo_cycles.csv', content: table(chemoRows(ps, ctx)) },
+      { name: 'medication_administrations.csv', content: table(administrationRows(ps, ctx)) },
+      { name: 'comorbidities.csv', content: table(comorbidityRows(ps, ctx)) },
+      { name: 'disease_states.csv', content: table(diseaseStateRows(ps, ctx)) },
       {
         name: 'export_meta.csv',
         content: table([

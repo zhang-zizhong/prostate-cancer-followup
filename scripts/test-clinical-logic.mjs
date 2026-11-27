@@ -659,3 +659,78 @@ test('换线后去势抵抗自动判定不被新治疗线锚点掩盖', () => {
   assert.equal(a.crpc.state, 'confirmed', '换线前的连续上升应参与判定');
   assert.equal(a.disease.code, 'crpc');
 });
+
+/* ---------- M1 审计修复回归测试 ---------- */
+test('M1：castrationState 返回中文 label 供工作台与打印使用', () => {
+  const p1 = patient({ testo: [rec('2026-10-01', 15)] });
+  assert.equal(C.castrationState(p1, '2026-11-01').label, '深度去势');
+  const p2 = patient({ testo: [rec('2026-10-01', 35)] });
+  assert.equal(C.castrationState(p2, '2026-11-01').label, '已达去势');
+  const p3 = patient({ testo: [rec('2026-10-01', 120)] });
+  assert.equal(C.castrationState(p3, '2026-11-01').label, '未达去势');
+  const p4 = patient({ testo: [] });
+  assert.equal(C.castrationState(p4, '2026-11-01').label, '未评估');
+});
+
+test('M1：术后连续低于检测下限（更换不同检出限试剂）不得误判为 BCR', () => {
+  const p = patient({
+    surgDate: '2025-01-01',
+    psa: [
+      rec('2025-02-20', 0.008, { belowLod: true, lod: 0.008 }),
+      rec('2025-05-20', 0.03, { belowLod: true, lod: 0.03 }),
+      rec('2025-08-20', 0.05, { belowLod: true, lod: 0.05 })
+    ]
+  });
+  const a = C.assess(p, '2025-10-01');
+  assert.equal(a.bcr.state, 'undetectable', '均为 <LOD 阴性结果不得触发 recurrence');
+  assert.equal(a.disease.code, 'stable');
+});
+
+test('M1：PSADT 从谷底(nadir)后上升段计算，不受治疗前高基线与下降期干扰', () => {
+  const seq = [
+    rec('2024-01-01', 25.0),
+    rec('2024-04-01', 1.2),
+    rec('2024-07-01', 0.2),
+    rec('2024-10-01', 0.4),
+    rec('2025-01-01', 0.8),
+    rec('2025-04-01', 1.6)
+  ];
+  const fit = C.psadtFit(seq);
+  assert.ok(fit, '谷底后每 3 个月翻倍应产出有效拟合');
+  assert.ok(Math.abs(fit.months - 3.0) < 0.2, 'PSADT 应接近 3.0 月，实际=' + fit.months);
+  assert.equal(fit.startDate, '2024-07-01');
+});
+
+test('M1：ADT 启动前的历史 PSA 上升不得误判为 nmCRPC', () => {
+  const p = patient({
+    treatment: '',
+    treatmentLines: [{ lineNo: 1, setting: '辅助', regimen: 'ADT（戈舍瑞林）', startDate: '2026-01-01' }],
+    testo: [rec('2026-03-01', 18)],
+    psa: [
+      rec('2024-01-01', 2.0),
+      rec('2024-06-01', 4.0),
+      rec('2025-01-01', 8.0),
+      rec('2026-02-01', 0.5),
+      rec('2026-03-01', 0.2)
+    ]
+  });
+  const a = C.assess(p, '2026-04-01');
+  assert.equal(a.crpc.state, 'none', 'ADT 启动前的历史上升不得判为 nmCRPC');
+  assert.notEqual(a.disease.code, 'crpc');
+});
+
+test('M1：放疗后加挽救 ADT 仍保留 rtContext 与放疗 BCR 判定，且 6–24 月单次达标提示 Bounce', () => {
+  const p = patient({
+    treatment: '',
+    radiationRecords: [{ id: 1, rtType: 'EBRT', startDate: '2025-01-01', endDate: '2025-02-15' }],
+    treatmentLines: [
+      { lineNo: 1, setting: '根治', regimen: '外照射放疗(EBRT)', startDate: '2025-01-01', endDate: '2025-02-15' },
+      { lineNo: 2, setting: '挽救', regimen: '戈舍瑞林 ADT', startDate: '2026-04-01' }
+    ],
+    psa: [rec('2025-06-01', 0.4), rec('2025-12-01', 0.5), rec('2026-03-15', 2.6)]
+  });
+  const a = C.assess(p, '2026-05-01');
+  assert.equal(a.bcr.state, 'recurrence');
+  assert.equal(a.bcr.possibleBounce, true);
+  assert.match(a.bcr.detail, /Bounce/);
+});

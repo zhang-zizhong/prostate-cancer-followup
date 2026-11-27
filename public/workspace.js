@@ -29,7 +29,10 @@
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[c]));
-  const today = () => new Date().toISOString().slice(0, 10);
+  const today = () => {
+    const d = new Date();
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  };
   const arr = v => Array.isArray(v) ? v : [];
   const num = v => (v == null || v === '' || !Number.isFinite(Number(v))) ? null : Number(v);
   const fmt = v => (v == null || v === '') ? '—' : String(v);
@@ -153,6 +156,23 @@
     return 'muted';
   }
 
+  function resolvedGleasonInfo(p) {
+    try {
+      const x = ClinicalCore.pickBiopsyPathology(p);
+      if (x && x.gleasonTotal != null) {
+        return {
+          text: '活检 G' + x.gleasonPrimary + '+' + x.gleasonSecondary + '=' + x.gleasonTotal,
+          isup: x.isup != null ? ('ISUP ' + x.isup) : ''
+        };
+      }
+    } catch (e) {}
+    if (p.gleason) {
+      const iv = isupSafe(p.gleason);
+      return { text: '档案 G' + p.gleason, isup: iv ? ('ISUP ' + iv) : '' };
+    }
+    return { text: 'Gleason 未录', isup: '' };
+  }
+
   function headerHtml(p, a, w) {
     const ep = currentEpisode(w);
     const disease = (a.disease && a.disease.label) || p.diseaseCategory || '待评估';
@@ -160,29 +180,34 @@
     const epText = ep ? (ep.label || ep.templateCode) : '未建治疗段';
     const alert = (a.warning && a.warning.label) || '待评估';
     const warnTone = (a.warning && a.warning.color) || 'pending';
-    return '<div class="ws2-head">' +
+    const gInfo = resolvedGleasonInfo(p);
+    const riskCls = toneRisk(a) === 'danger' ? 'ws2-meta-red' : (toneRisk(a) === 'warn' ? 'ws2-meta-amber' : 'ws2-meta-hi');
+    const disCls = toneDisease(a) === 'danger' ? 'ws2-meta-red' : (toneDisease(a) === 'warn' ? 'ws2-meta-amber' : 'ws2-meta-hi');
+    const metaItems = [
+      '<span>' + esc(p.age + ' 岁') + '</span>',
+      '<span class="ws2-meta-hi">' + esc(stageText(p)) + '</span>',
+      '<span>' + esc(gInfo.text + (gInfo.isup ? ' (' + gInfo.isup + ')' : '')) + '</span>',
+      '<span class="' + riskCls + '">风险：' + esc(risk) + '</span>',
+      '<span class="' + disCls + '">' + esc(disease + (p.diseaseCategory ? ' · ' + p.diseaseCategory : '')) + '</span>',
+      '<span>随访：' + esc(p.followupStatus || '在访') + '</span>',
+      '<span>' + esc(epText) + '</span>'
+    ];
+    return '<div class="ws2-head warn-' + esc(warnTone) + '">' +
       '<div class="ws2-head-main">' +
-        /* 窄屏工作台是全屏浮层，必须有明确的退出入口。旧版表单工作台删除时
-           连带移除了 .edit-back，导致手机端进去后无法返回列表。这里在工作台
-           头部重建返回按钮：桌面隐藏（左侧列表常驻），窄屏由 CSS 显示。 */
         '<button class="ws2-back" type="button" onclick="closeEditorPanel()" aria-label="返回患者列表">' +
           '<i aria-hidden="true">←</i><span>患者列表</span></button>' +
-        '<div class="ws2-name">' + esc(p.name) + ' <span>' + esc(p.id) + '</span></div>' +
-        '<div class="ws2-chips">' +
-          badge(p.age + ' 岁') + badge(stageText(p)) + badge('活检 Gleason ' + (() => { try { const x = ClinicalCore.pickBiopsyPathology(p); return x && x.gleasonTotal != null ? (x.gleasonPrimary + '+' + x.gleasonSecondary + '=' + x.gleasonTotal) : '未录'; } catch (e) { return '未录'; } })()) +
-          badge('活检 ISUP ' + (() => { try { const x = ClinicalCore.pickBiopsyPathology(p); return x && x.isup != null ? x.isup : '—'; } catch (e) { return '—'; } })()) +
-          badge('风险：' + risk, 'chip-' + toneRisk(a)) +
-          badge('疾病：' + disease + (p.diseaseCategory ? ' · ' + p.diseaseCategory : ''), 'chip-' + toneDisease(a)) +
-          badge('随访：' + (p.followupStatus || '在访'), 'chip-' + toneFollowup(p)) +
-          badge(epText) +
-          '<span class="ws2-badge ws2-warn tone-' + warnTone + '"><i></i>' + esc(alert) + '</span>' +
+        '<div class="ws2-name">' + esc(p.name) + ' <span>' + esc(p.id) + '</span>' +
+          '<span class="ws2-badge ws2-warn tone-' + esc(warnTone) + '"><i></i>' + esc(alert) + '</span>' +
         '</div>' +
+        '<div class="ws2-meta-strip">' + metaItems.join('<span class="ws2-meta-sep">·</span>') + '</div>' +
       '</div>' +
       '<div class="ws2-head-actions">' +
-        '<button class="btn btn-primary btn-sm" type="button" onclick="Workspace.openVisit()">＋ 登记本次就诊</button>' +
+        '<button class="btn btn-primary btn-sm" type="button" onclick="Workspace.openVisit()">＋ 登记就诊</button>' +
         '<button class="btn btn-outline btn-sm" type="button" onclick="Workspace.openTreatment()">启动/换线</button>' +
-        '<button class="btn btn-outline btn-sm" type="button" onclick="openSummary(\'' + esc(p.id) + '\')">临床摘要</button>' +
-        '<button class="btn btn-outline btn-sm" type="button" onclick="Workspace.openAi()">AI 登记</button>' +
+        '<button class="btn btn-outline btn-sm" type="button" onclick="Workspace.openMdt()">🖥 MDT一页纸</button>' +
+        '<button class="btn btn-outline btn-sm" type="button" data-pid="' + esc(p.id) + '" onclick="openSummary(this.dataset.pid)">临床摘要</button>' +
+        '<button class="btn btn-outline btn-sm btn-ai" type="button" onclick="Workspace.openAi()">AI 登记</button>' +
+        '<button class="btn btn-danger btn-sm" type="button" data-pid="' + esc(p.id) + '" onclick="deletePatient(this.dataset.pid)" title="移入回收站或删除患者">删除</button>' +
       '</div>' +
     '</div>';
   }
@@ -214,10 +239,17 @@
     if (a.plan && a.plan.overdue) out.push(['yellow', '随访到期：' + (a.plan.overdue.item || ''), '应于 ' + (a.plan.overdue.due || '—') + ' 前完成', 'Workspace.openVisit()']);
     if (a.plan && arr(a.plan.missing).length) out.push(['yellow', '基线未做：' + a.plan.missing.map(x => x.item).join('、'), '允许先治疗，建议补做', 'Workspace.tab(\'checks\',\'ws2ContentTop\')']);
     if (a.disease && a.disease.code === 'pending') out.push(['yellow', '资料不完整：' + ((a.disease.evidence || '').slice(0, 60)), '补齐后自动评估', 'Workspace.openProfileEditor()']);
-    if (!out.length) out.push(['green', '暂无紧急待办', '按随访计划继续', 'Workspace.openVisit()']);
-    return '<div class="ws2-alerts">' + out.map(([c, t, d, fn]) =>
-      '<div class="ws2-alert ' + c + '"><b>' + esc(t) + '</b><span>' + esc(d) + '</span>' +
-      '<button type="button" class="ws2-link" onclick="' + fn + '">处理 →</button></div>').join('') + '</div>';
+    if (!out.length) {
+      return '<details class="ws2-alerts-fold tone-green"><summary><span>暂无紧急待办 · 按随访计划常规随访</span><span class="ws2-alerts-toggle">查看 ▾</span></summary>' +
+        '<div class="ws2-alerts"><div class="ws2-alert green"><b>暂无紧急待办</b><span>按随访计划继续</span><button type="button" class="ws2-link" onclick="Workspace.openVisit()">登记就诊 →</button></div></div></details>';
+    }
+    const topTone = out.some(x => x[0] === 'red') ? 'red' : 'yellow';
+    const preview = out.slice(0, 3).map(x => x[1]).join(' · ') + (out.length > 3 ? ' 等' : '');
+    return '<details class="ws2-alerts-fold tone-' + topTone + '">' +
+      '<summary><span>' + out.length + ' 项待处理：' + esc(preview) + '</span><span class="ws2-alerts-toggle">展开处理 ▾</span></summary>' +
+      '<div class="ws2-alerts">' + out.map(([c, t, d, fn]) =>
+        '<div class="ws2-alert ' + c + '"><b>' + esc(t) + '</b><span>' + esc(d) + '</span>' +
+        '<button type="button" class="ws2-link" onclick="' + fn + '">处理 →</button></div>').join('') + '</div></details>';
   }
 
   function summaryText(p, a, w) {
@@ -430,7 +462,7 @@
   function renderOverview(p, a, w) {
     const eps = arr(w.episodes);
     const recent = arr(w.visits).slice(0, 5);
-    const chart = (typeof makeChart === 'function' && arr(p.psa).length > 1) ? makeChart(arr(p.psa), 'green') : '<div class="ws2-empty">PSA 记录不足，暂不绘制曲线。</div>';
+    const chart = (typeof makeChart === 'function' && arr(p.psa).length > 1) ? makeChart(arr(p.psa), (typeof getRisk === 'function' ? getRisk(p) : 'green')) : '<div class="ws2-empty">PSA 记录不足，暂不绘制曲线。</div>';
     const testoArrSorted = arr(p.testo).slice().sort((x, y) => String(x.date).localeCompare(String(y.date)));
     const latestTesto = testoArrSorted.length ? testoArrSorted[testoArrSorted.length - 1] : null;
     const testoChart = (typeof makeTestoChart === 'function')
@@ -452,16 +484,14 @@
            点折叠标题要就地展开，不能把医生弹走；表格内文字要能选中复制。 */
         (eps.length ? eps.map(ep => '<div class="ws2-episode-link" role="button" tabindex="0" title="点击进入随访记录册（化疗周期标题除外）" onclick="if(!event.target.closest(\'button,details,summary,table,a,input,select\'))Workspace.openEpisodeRecord(' + ep.id + ')" onkeydown="if((event.key===\'Enter\'||event.key===\' \')&&!event.target.closest(\'details,summary\')){event.preventDefault();Workspace.openEpisodeRecord(' + ep.id + ')}">' + episodeCardHtml(p, w, ep, true) + '</div>').join('') : '<div class="ws2-empty">尚未建立治疗段。点右上角“启动/换线”或“登记本次就诊”。</div>') +
       '</section>' +
-      /* 用药时间轴在总览同步展示一份，方便不切页查看；「治疗与用药」页原位保留。 */
-      '<section class="ws2-card"><div class="ws2-card-h">用药时间轴 <span>按治疗大类</span></div>' +
-        (typeof renderMedTimeline === 'function' ? renderMedTimeline(p, { title: '' }) : '<div class="ws2-empty">用药时间轴模块未加载。</div>') +
-      '</section>' +
+      /* M3：四轨同轴临床驾驶舱（PSA + 睾酮 + 治疗泳道 + 影像病理节点 严格时间对齐） */
+      (window.ChartsCockpit && ChartsCockpit.renderCockpit ? ChartsCockpit.renderCockpit(p, a, w) : '') +
       (typeof renderTimelineBox === 'function'
         ? renderTimelineBox(arr(p.events), 'ov', { title: '诊疗时间轴', emptyText: '暂无诊疗事件记录' })
         : '') +
       '<div class="ws2-grid2">' +
-        '<section class="ws2-card"><div class="ws2-card-h">PSA 曲线 <span>ng/mL</span></div>' + chart + '<button class="ws2-link" type="button" onclick="Workspace.tab(\'checks\',\'ws2PsaCard\')">查看/录入 PSA →</button></section>' +
-        '<section class="ws2-card"><div class="ws2-card-h">睾酮曲线 <span>ng/dL · 虚线为去势 50 / 深度降酮 20</span></div>' +
+        '<section class="ws2-card"><div class="ws2-card-h">PSA 曲线（细节） <span>ng/mL</span></div>' + chart + '<button class="ws2-link" type="button" onclick="Workspace.tab(\'checks\',\'ws2PsaCard\')">查看/录入 PSA →</button></section>' +
+        '<section class="ws2-card"><div class="ws2-card-h">睾酮曲线（细节） <span>ng/dL · 虚线为去势 50 / 深度降酮 20</span></div>' +
           (latestTesto ? '<div class="ws2-muted" style="margin-bottom:4px">最近：' + esc(latestTesto.unit === 'nmol/L' ? (latestTesto.enteredVal + ' nmol/L') : (latestTesto.val + ' ng/dL')) + '（' + esc(latestTesto.date) + '）</div>' : '') +
           testoChart +
           '<button class="ws2-link" type="button" onclick="Workspace.tab(\'checks\',\'ws2TestoCard\')">查看/录入睾酮 →</button></section>' +
@@ -556,7 +586,8 @@
       episodeCardHtml(p, w, ep, false) +
       '<div class="ws2-print-row"><button class="btn btn-outline btn-sm" type="button" onclick="Workspace.printEpisode(' + ep.id + ')">打印本段随访表</button> ' +
         '<button class="btn btn-outline btn-sm" type="button" onclick="Workspace.backfillVisits()">从历史记录生成就诊</button></div>' +
-      '</div>';
+      '</div>' +
+      (window.ChartsCockpit && ChartsCockpit.renderAeHeatmap ? ChartsCockpit.renderAeHeatmap(w) : '');
   }
 
   function ganttHtml(eps) {
@@ -609,7 +640,8 @@
   function renderDiagnosis(p, a, w) {
     const paths = arr(p.pathologyReports);
     const imgs = arr(p.imagingStudies);
-    return '<div class="ws2-grid2">' +
+    return (window.ChartsCockpit && ChartsCockpit.renderDiagnosisVisuals ? ChartsCockpit.renderDiagnosisVisuals(p, a, w) : '') +
+      '<div class="ws2-grid2">' +
       '<section class="ws2-card"><div class="ws2-card-h">诊断与分期</div><div class="ws2-kv">' +
         kv('临床分期', p.clinicalStage || '—') + kv('病理分期', p.pathologicStage || '—') +
         kv('活检 Gleason', (window.ClinicalCore && ClinicalCore.pickBiopsyPathology ? (() => { const x = ClinicalCore.pickBiopsyPathology(p); return x && x.gleasonTotal != null ? (x.gleasonPrimary + '+' + x.gleasonSecondary + '=' + x.gleasonTotal + ' / GG' + (x.isup || '—')) : (p.gleasonSource === 'biopsy' ? (p.gleason || '—') : '未录'); })() : (p.gleason || '—'))) +
@@ -682,13 +714,13 @@
     const bcr = arr(p.outcomes).find(o => o.outcomeType === 'BCR');
     if (bcr) {
       const hasMet = arr(p.outcomes).some(o => o.outcomeType === 'metastasis') ||
-        (window.ClinicalCore && ClinicalCore.metastasisEvidence ? ClinicalCore.metastasisEvidence(p) : false);
+        (window.ClinicalCore && ClinicalCore.isM1 ? ClinicalCore.isM1(p) : false);
       const hasRp = arr(p.pathologyReports).some(x => ['RP', 'tissue_RP'].includes(x.specimenType) || !!x.ptnm) ||
         !!(w && arr(w.surgeryRecords).length) || !!p.pathologicStage;
       const hasRt = arr(p.radiationRecords).length > 0;
       if (hasRp) return hasMet ? 'bcr_post_rp_met' : 'bcr_post_rp_no_met';
       if (hasRt) {
-        const psadt = (window.ClinicalCore && ClinicalCore.psadtMonths) ? ClinicalCore.psadtMonths(arr(p.psa)) : null;
+        const psadt = (a && a.psadt != null) ? a.psadt : null;
         if (psadt == null) return 'bcr_post_rt_psadt_unknown';
         return psadt <= 9 ? 'bcr_post_rt_psadt_low' : 'bcr_post_rt_psadt_high';
       }
@@ -772,8 +804,9 @@
     const testo = arr(p.testo).slice().reverse();
     const labs = arr(p.labValues).slice().reverse();
     const imgs = arr(p.imagingStudies).slice().reverse();
-    return '<div class="ws2-grid2">' +
-      '<section class="ws2-card" id="ws2PsaCard"><div class="ws2-card-h">PSA <span>' + psa.length + ' 条' + (() => { try { const x = ClinicalCore.psadtMonths(arr(p.psa)); return x != null ? ' · PSADT ' + Number(x).toFixed(1) + ' 月' : ''; } catch (e) { return ''; } })() + '</span></div>' +
+    return (window.ChartsCockpit && ChartsCockpit.renderLabSparklines ? ChartsCockpit.renderLabSparklines(p) : '') +
+      '<div class="ws2-grid2">' +
+      '<section class="ws2-card" id="ws2PsaCard"><div class="ws2-card-h">PSA <span>' + psa.length + ' 条' + (() => { try { const a = assessOf(p); return a && a.psadt != null ? ' · PSADT ' + Number(a.psadt).toFixed(1) + ' 月' : ''; } catch (e) { return ''; } })() + '</span></div>' +
         (psa.length ? '<div class="ws2-table-wrap ws2-maxh"><table class="ws2-table"><thead><tr><th>日期</th><th>值</th><th>标记</th><th></th></tr></thead><tbody>' +
           psa.map(x => '<tr><td>' + esc(x.date) + '</td><td><b>' + esc(psaText(x)) + '</b> ng/mL</td><td>' + (x.isInitial ? '初始' : '') + (x.belowLod ? ' · 低于下限' : '') + '</td><td><button class="ws2-link" type="button" onclick="Workspace.openPsaEditor(' + x.id + ')">编辑</button></td></tr>').join('') + '</tbody></table></div>' : '<div class="ws2-empty">暂无 PSA。</div>') +
         '<button class="ws2-link" type="button" onclick="Workspace.openPsaEditor()">＋ 新增 / 编辑 PSA →</button></section>' +
@@ -806,7 +839,9 @@
       '<section class="ws2-card"><div class="ws2-card-h">基线</div><div class="ws2-kv">' +
         kv('主要症状', p.mainSymptom || '—') + kv('症状病程(月)', p.symptomDurationMonths == null ? '—' : p.symptomDurationMonths) +
         kv('基线疼痛 NRS', p.baselinePainNrs == null ? '—' : p.baselinePainNrs) + kv('DRE', p.dreResult === 'abnormal' ? '异常' : p.dreResult === 'normal' ? '正常' : '未做/未记录') +
-        kv('DRE 描述', p.dreNote || '—') + kv('ECOG', p.ecog == null ? '未评估' : p.ecog) + kv('BMI', p.bmi == null ? '—' : p.bmi) +
+        kv('DRE 描述', p.dreNote || '—') + kv('ECOG', p.ecog == null ? '未评估' : p.ecog) +
+        kv('Charlson (CCI/aCCI)', (() => { const c = w && w.charlsonAuto; if (c && c.cci != null) return 'CCI ' + c.cci + ' / aCCI ' + c.acci + '（由合并症自动回算）'; return p.charlson != null ? '手填 ' + p.charlson : '未评估'; })()) +
+        kv('BMI', p.bmi == null ? '—' : p.bmi) +
         kv('吸烟', p.smoking || '—') + kv('家族史', p.familyHistory == null ? '未评估' : (p.familyHistory ? '有' : '无')) +
         kv('籍贯', p.birthplace || '—') + kv('住院号', p.admissionNoMasked || '—') +
       '</div><div class="ws2-actions"><button class="btn btn-primary btn-sm" type="button" onclick="Workspace.openBaseline()">补基线信息</button>' +
@@ -894,11 +929,20 @@
       title.classList.add('tone-' + tone);
       title.dataset.tone = tone;
     }
-    el.innerHTML = '<div class="ws2">' + pathHtml(p, a, w) + alertsHtml(p, a, w) + tabHtml() + '<div class="ws2-content">' + renderContent(p, a, w) + '</div></div>';
+    let contentHtml = '';
+    try {
+      contentHtml = renderContent(p, a, w);
+    } catch (e) {
+      contentHtml = '<div class="ws2-card"><div class="ws2-card-h">视图渲染异常</div><div class="ws2-error">当前页签渲染出错：' + esc(e && e.message ? e.message : String(e)) + '</div></div>';
+    }
+    el.innerHTML = '<div class="ws2">' + pathHtml(p, a, w) + alertsHtml(p, a, w) + tabHtml() + '<div class="ws2-content" id="ws2ContentTop">' + contentHtml + '</div></div>';
     const tl = $('ws2');
     if (tl) tl.scrollTop = 0;
-    if (S.tab === 'overview' && typeof initTlViewport === 'function') {
-      requestAnimationFrame(() => { try { initTlViewport('ov'); } catch (e) {} });
+    if (S.tab === 'overview') {
+      requestAnimationFrame(() => {
+        try { if (typeof initTlViewport === 'function') initTlViewport('ov'); } catch (e) {}
+        try { if (window.ChartsCockpit && ChartsCockpit.bindCockpitEvents) ChartsCockpit.bindCockpitEvents(); } catch (e) {}
+      });
     }
   }
 
@@ -910,17 +954,28 @@
     render(np);
   }
 
-  function scrollWorkspaceTarget(targetId) {
+  function scrollWorkspaceTarget(targetId, onlyIfOutOfView) {
     const el = document.getElementById(targetId || 'ws2ContentTop');
     if (!el) return;
-    const y = el.getBoundingClientRect().top + window.scrollY - 92;
+    const rect = el.getBoundingClientRect();
+    if (onlyIfOutOfView && rect.top >= 60 && rect.top <= window.innerHeight * 0.65) return;
+    const y = rect.top + window.scrollY - 92;
     window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
   }
   function tab(name, targetId) {
     S.tab = name;
     const p = getPatient(selectedId);
     if (p) render(p);
-    requestAnimationFrame(() => scrollWorkspaceTarget(targetId || 'ws2ContentTop'));
+    if (targetId) {
+      requestAnimationFrame(() => scrollWorkspaceTarget(targetId, false));
+    } else {
+      requestAnimationFrame(() => scrollWorkspaceTarget('ws2ContentTop', true));
+    }
+  }
+  function openMdt() {
+    const p = getPatient(selectedId);
+    if (!p || !window.ChartsCockpit || !ChartsCockpit.openMdt) return;
+    ChartsCockpit.openMdt(p, assessOf(p), p.workspace || null);
   }
   function openTreatmentGuide() {
     tab('treatment', 'ws2GuidelineCard');
@@ -941,9 +996,15 @@
   }
   function setScenario(key) { S.scenario = key; const p = getPatient(selectedId); if (p) render(p); }
 
-  /* ---------------- 模态框基础 ---------------- */
+  /* ---------------- 模态框基础（含脏状态防误关 + 防重复提交锁） ---------------- */
+  let _modalDirty = false;
+  let _modalBusy = false;
+  function isModalDirty() { return _modalDirty && !!$('ws2Modal'); }
+
   function modal(title, body, onOk, okText) {
-    closeModal();
+    closeModal(true);
+    _modalDirty = false;
+    _modalBusy = false;
     const host = document.createElement('div');
     host.id = 'ws2Modal';
     host.className = 'ws2-modal-mask';
@@ -953,16 +1014,48 @@
       '<div class="ws2-modal-f"><button class="btn btn-outline btn-sm" type="button" onclick="Workspace.closeModal()">取消</button>' +
       (onOk ? '<button class="btn btn-primary btn-sm" type="button" id="ws2-modal-ok">' + esc(okText || '保存') + '</button>' : '') + '</div></div>';
     document.body.appendChild(host);
-    if (onOk) $('ws2-modal-ok').onclick = onOk;
+    const bodyEl = host.querySelector('.ws2-modal-b');
+    if (bodyEl) {
+      const markDirty = () => { _modalDirty = true; };
+      bodyEl.addEventListener('input', markDirty);
+      bodyEl.addEventListener('change', markDirty);
+      if (typeof enhanceDateInputs === 'function') { try { enhanceDateInputs(bodyEl); } catch (e) {} }
+    }
+    if (onOk) {
+      const okBtn = $('ws2-modal-ok');
+      const rawLabel = okText || '保存';
+      okBtn.onclick = async function () {
+        if (_modalBusy) return;
+        _modalBusy = true;
+        okBtn.disabled = true;
+        okBtn.textContent = '保存中…';
+        try {
+          await onOk();
+          _modalDirty = false;
+        } finally {
+          _modalBusy = false;
+          if (document.body.contains(okBtn)) {
+            okBtn.disabled = false;
+            okBtn.textContent = rawLabel;
+          }
+        }
+      };
+    }
     return host;
   }
-  function closeModal() {
+  function closeModal(force) {
+    if (!force && _modalDirty && $('ws2Modal')) {
+      if (!confirm('当前表单有未保存的修改，确定放弃并关闭吗？')) return false;
+    }
+    _modalDirty = false;
+    _modalBusy = false;
     closeSubModal();
     const el = $('ws2Modal');
     if (el) el.remove();
     /* M8：关闭弹窗必须停掉 AI 登记的后台轮询，否则关窗后仍每 2.5s
        发请求最长 5 分钟。AiUI 未加载时静默跳过。 */
     if (window.AiUI && typeof AiUI.stopPoll === 'function') { try { AiUI.stopPoll(); } catch (e) {} }
+    return true;
   }
 
   function termSelect(term, selected, idPrefix) {
@@ -2373,7 +2466,7 @@
   }
 
   window.Workspace = {
-    render, tab, openTreatmentGuide, episode, openEpisodeRecord, setScenario,
+    render, tab, openMdt, openTreatmentGuide, episode, openEpisodeRecord, setScenario,
     uploadReports, deleteReport,
     openVisit, openVisitDetail, openVisitDetailById, openVisitEditById, attach, openAE, openAEById,
     openVisitItemPicker, openVisitItemEditor, editVisitItem, removeVisitItem, closeSubModal,
@@ -2381,7 +2474,7 @@
     openStructuredEditor, deleteStructured, openToxicityInfo, openResponseInfo,
     openTreatmentLineEditor, openMedicationEditor, openEventEditor, deleteRecord,
     openSpecimenEditor, openIhcEditor, openGenomicEditor, openDiseaseStateEditor, openConsentEditor, openAi, openAiNew,
-    openTreatment, openBaseline, openComorbidity, openSurgery, openChemo, openAdministration, openEpisodeEdit, backfillVisits, printEpisode, printPatient, closeModal,
+    openTreatment, openBaseline, openComorbidity, openSurgery, openChemo, openAdministration, openEpisodeEdit, backfillVisits, printEpisode, printPatient, closeModal, isModalDirty,
     state: S,
     loadCatalog
   };

@@ -52,11 +52,31 @@
     return d.toISOString().slice(0, 10);
   }
 
+  const DAYS_PER_MONTH = 30.4375;
+
   function monthsBetween(a, b) {
     const ta = Date.parse(a + 'T00:00:00Z');
     const tb = Date.parse(b + 'T00:00:00Z');
     if (isNaN(ta) || isNaN(tb)) return null;
-    return (tb - ta) / (30.44 * 86400000);
+    return (tb - ta) / (DAYS_PER_MONTH * 86400000);
+  }
+
+  function ageAtDiag(p) {
+    if (!p) return null;
+    if (p.ageAtDiag != null && Number.isFinite(Number(p.ageAtDiag))) return Number(p.ageAtDiag);
+    if (p.birth && p.date) {
+      const b = new Date(p.birth + 'T00:00:00Z');
+      const on = new Date(p.date + 'T00:00:00Z');
+      if (!isNaN(b.getTime()) && !isNaN(on.getTime())) {
+        let a = on.getUTCFullYear() - b.getUTCFullYear();
+        const mDiff = on.getUTCMonth() - b.getUTCMonth();
+        if (mDiff < 0 || (mDiff === 0 && on.getUTCDate() < b.getUTCDate())) a--;
+        return a;
+      }
+    }
+    if (p.age == null || p.age === '') return null;
+    const fallback = Number(p.age);
+    return Number.isFinite(fallback) ? fallback : null;
   }
 
   function daysBetween(a, b) {
@@ -266,6 +286,48 @@
     return { kind: 'surgery', since, event: ev || null, line: line || null };
   }
 
+  /* 放疗是独立局部根治/挽救历史，与 surgeryContext 对称；
+     避免放疗后加挽救 ADT 时丢失 Phoenix nadir+2 判定。 */
+  function isRtText(text) {
+    return /放疗|EBRT|SBRT|近距离|粒子植入|\bSRT\b/i.test(String(text || ''));
+  }
+  function rtContext(p) {
+    const rads = ((p && p.radiationRecords) || []).slice()
+      .sort((a, b) => String(a.endDate || a.startDate || '').localeCompare(String(b.endDate || b.startDate || '')));
+    const rad = rads[0] || null;
+    const lines = ((p && p.treatmentLines) || []).slice()
+      .sort((a, b) => String(a.startDate || '').localeCompare(String(b.startDate || '')));
+    const line = lines.find(l => isRtText([l.setting, l.regimen].join(' ')));
+    const events = ((p && p.events) || []).slice()
+      .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+    const ev = events.find(e => e && isRtText(e.type));
+    const since = (rad && (rad.endDate || rad.startDate)) || (p && p.rtEndDate) ||
+      (line && (line.endDate || line.startDate)) || (ev && ev.date) || null;
+    if (!rad && !line && !ev && !(p && p.rtEndDate) && !isRtText(p && p.treatment)) return null;
+    return { kind: 'rt', since, radiation: rad, line: line || null, event: ev || null };
+  }
+
+  /* 首次去势/ADT 启动日期：CRPC 判定必须锚定在去势治疗开始之后，
+     避免把诊断前、手术前或主动监测期的历史 PSA 上升误判为去势抵抗。 */
+  function adtStartDateOf(p) {
+    const dates = [];
+    if (p && p.adtStartDate) dates.push(p.adtStartDate);
+    ((p && p.medications) || []).forEach(m => {
+      if (m && ['adt', 'arpi', 'endocrine'].includes(m.category) && m.startDate) dates.push(m.startDate);
+    });
+    ((p && p.treatmentLines) || []).forEach(l => {
+      const t = [l.setting, l.regimen].concat((l.agents || []).map(a => a.drug || '')).join(' ');
+      if (l && l.startDate && /nmCRPC|mCRPC|mHSPC|ADT|内分泌|去势|戈舍瑞林|亮丙瑞林|曲普瑞林|地加瑞克|瑞卢戈利|比卡鲁胺|氟他胺|尼鲁米特|阿比特龙|阿帕他胺|恩扎卢胺|达罗他胺|瑞维鲁胺/i.test(t)) {
+        dates.push(l.startDate);
+      }
+    });
+    ((p && p.events) || []).forEach(e => {
+      if (e && e.date && /ADT启动|新型内分泌治疗|手术去势/.test(String(e.type || ''))) dates.push(e.date);
+    });
+    dates.sort();
+    return dates[0] || null;
+  }
+
   function treatmentContext(p, today) {
     const line = activeTreatmentLine(p, today);
     if (line) {
@@ -321,25 +383,82 @@
     return { slope, intercept, r2 };
   }
 
-  function psadtMonths(seq) {
-    const pts = (seq || []).filter(x => Number(x.val) > 0);
-    if (pts.length < 3) return null;
+  /* PSADT 完整回归：剔除低于检测下限(<LOD)的左删失点，优先从治疗后谷底(nadir)
+     之后的上升段做 ln(PSA) 线性回归，避免治疗下降段与长期平台期破坏斜率与 R²。
+     返回拟合对象供界面驾驶舱绘制指数拟合曲线与阴影区间。 */
+  function fitLogLinear(pts) {
+    if (!pts || pts.length < 3) return null;
     const t0 = pts[0].date;
     const span = monthsBetween(t0, pts[pts.length - 1].date);
     if (span == null || span < 3) return null;
     const reg = linReg(pts.map(x => [monthsBetween(t0, x.date), Math.log(Number(x.val))]));
     if (!reg || reg.slope <= 0 || reg.r2 < 0.7) return null;
-    return 0.693 / reg.slope;
+    return {
+      months: Math.LN2 / reg.slope,
+      slope: reg.slope,
+      intercept: reg.intercept,
+      r2: reg.r2,
+      t0,
+      startDate: pts[0].date,
+      endDate: pts[pts.length - 1].date,
+      points: pts
+    };
+  }
+
+  function psadtFit(seq) {
+    const pts = (seq || [])
+      .filter(x => x && !x.belowLod && Number(x.val) > 0 && x.date)
+      .slice()
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)) || (a.id || 0) - (b.id || 0));
+    if (pts.length < 3) return null;
+    let minVal = Infinity;
+    let nadirIdx = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const v = Number(pts[i].val);
+      if (v <= minVal) { minVal = v; nadirIdx = i; }
+    }
+    const afterNadir = pts.slice(nadirIdx);
+    const fitNadir = fitLogLinear(afterNadir);
+    if (fitNadir) return fitNadir;
+    /* 若谷底后不足 3 个点或跨度略短，检查尾部最近 18 个月上升点或全段单调上升 */
+    const lastDate = pts[pts.length - 1].date;
+    const recent = pts.filter(x => {
+      const m = monthsBetween(x.date, lastDate);
+      return m != null && m <= 18;
+    });
+    const fitRecent = fitLogLinear(recent);
+    if (fitRecent) return fitRecent;
+    return fitLogLinear(pts);
+  }
+
+  function psadtMonths(seq) {
+    const fit = psadtFit(seq);
+    return fit ? fit.months : null;
   }
 
   function psavPerYear(seq) {
-    const pts = (seq || []).slice();
+    const pts = (seq || [])
+      .filter(x => x && !x.belowLod && Number.isFinite(Number(x.val)) && x.date)
+      .slice()
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)) || (a.id || 0) - (b.id || 0));
     if (pts.length < 3) return null;
     const t0 = pts[0].date;
     const span = monthsBetween(t0, pts[pts.length - 1].date);
     if (span == null || span < 6) return null;
     const reg = linReg(pts.map(x => [monthsBetween(t0, x.date) / 12, Number(x.val)]));
     return reg ? reg.slope : null;
+  }
+
+  function psaKinetics(seq) {
+    const fit = psadtFit(seq);
+    return {
+      psadt: fit ? Math.round(fit.months * 10) / 10 : null,
+      psav: (() => {
+        const v = psavPerYear(seq);
+        return v != null ? Math.round(v * 100) / 100 : null;
+      })(),
+      fit
+    };
   }
 
   /* ---------- CSCO 5.2 风险分层 ----------
@@ -534,15 +653,21 @@
 
   /* ---------- 去势状态：由最新睾酮计算 ---------- */
   function castrationState(p, today) {
+    const todayIso = today || localToday();
     const list = (p && p.testo ? p.testo.slice() : [])
       .sort((a, b) => String(a.date).localeCompare(String(b.date)) || (a.id || 0) - (b.id || 0));
     const last = list[list.length - 1];
     if (last && Number.isFinite(Number(last.val))) {
       const val = Number(last.val);
-      const ageDays = daysBetween(last.date, today);
+      const ageDays = daysBetween(last.date, todayIso);
       const fresh = ageDays != null && ageDays <= 120;
+      const isCast = val < CASTRATE_NGDL;
+      const label = isCast
+        ? (fresh ? (val < DEEP_CASTRATE_NGDL ? '深度去势' : '已达去势') : '去势(待复测)')
+        : (fresh ? '未达去势' : '未达去势(待复测)');
       return {
-        status: val < CASTRATE_NGDL ? 'castrate' : 'noncastrate',
+        status: isCast ? 'castrate' : 'noncastrate',
+        label,
         verified: fresh,
         value: val,
         unit: last.unit || 'ng/dl',
@@ -555,12 +680,12 @@
       };
     }
     if (p && p.castration === true) {
-      return { status: 'castrate', verified: false, source: 'manual', detail: '去势状态为手工标记「是」，无睾酮记录，未核实' };
+      return { status: 'castrate', label: '去势(手工未核实)', verified: false, source: 'manual', detail: '去势状态为手工标记「是」，无睾酮记录，未核实' };
     }
     if (p && p.castration === false) {
-      return { status: 'noncastrate', verified: false, source: 'manual', detail: '去势状态为手工标记「否」，无睾酮记录，未核实' };
+      return { status: 'noncastrate', label: '未去势(手工未核实)', verified: false, source: 'manual', detail: '去势状态为手工标记「否」，无睾酮记录，未核实' };
     }
-    return { status: 'unknown', verified: false, source: 'none', detail: '无睾酮记录，无法确认去势水平' };
+    return { status: 'unknown', label: '未评估', verified: false, source: 'none', detail: '无睾酮记录，无法确认去势水平' };
   }
 
   /* ---------- 术后 BCR：NCCN 2027 persistence / recurrence ----------
@@ -624,7 +749,7 @@
     if (!later.length) {
       return { state: 'undetectable', detail: '术后 6–12 周 ' + baseline.date + ' PSA ' + fmtPsa(baseline) + ' 不可测，暂无后续复查' };
     }
-    const over = later.find(x => Number(x.val) > 0.1);
+    const over = later.find(x => !x.belowLod && Number(x.val) > 0.1);
     if (over) {
       return { state: 'recurrence', detail: '术后曾不可测，' + over.date + ' PSA ' + fmtPsa(over) + ' >0.1，符合 recurrence（NCCN 2027）' };
     }
@@ -633,15 +758,20 @@
     let lastPair = null;
     for (let i = 1; i < points.length; i++) {
       const a = points[i - 1], b = points[i];
-      if (Number(b.val) > Number(a.val)) {
+      /* 左删失点(<LOD)代表低于检出限的阴性结果；换用不同检出限试剂
+         (<0.008 → <0.03 → <0.05) 不得误判为连续上升复发。 */
+      if (!b.belowLod && Number(b.val) > Number(a.val)) {
         risingPairs += 1;
         lastPair = [a, b];
+      } else if (b.belowLod) {
+        risingPairs = 0;
+        lastPair = null;
       } else {
         risingPairs = 0;
         lastPair = null;
       }
     }
-    if (risingPairs >= 2 && lastPair && Number(lastPair[1].val) >= 0.05) {
+    if (risingPairs >= 2 && lastPair && !lastPair[1].belowLod && Number(lastPair[1].val) >= 0.05) {
       return {
         state: 'recurrence',
         detail: '术后曾不可测，' + lastPair[0].date + '→' + lastPair[1].date + ' PSA ' +
@@ -659,16 +789,28 @@
     return { state: 'undetectable', detail: '术后 PSA 持续不可测（最近 ' + last.date + ' ' + fmtPsa(last) + '）' };
   }
 
-  /* ---------- 放疗后 BCR：Phoenix nadir+2 ---------- */
-  function rtBcr(seq) {
+  /* ---------- 放疗后 BCR：Phoenix nadir+2（含放疗后 PSA Bounce 反跳提示） ---------- */
+  function rtBcr(seq, rtCtx) {
     if (!seq || !seq.length) return { state: 'none', nadir: null, detail: '' };
-    const nadir = Math.min.apply(null, seq.map(x => Number(x.val)));
-    const last = Number(seq[seq.length - 1].val);
-    if (last >= nadir + 2) {
-      return { state: 'recurrence', nadir, detail: '最新 ' + last + ' 较最低值 ' + nadir + ' 升高 ≥2 ng/ml（p118 Phoenix 标准）' };
+    const vals = seq.map(x => Number(x.val));
+    const nadir = Math.min.apply(null, vals);
+    const lastRec = seq[seq.length - 1];
+    const last = Number(lastRec.val);
+    if (!lastRec.belowLod && last >= nadir + 2) {
+      const mAfterRt = (rtCtx && rtCtx.since) ? monthsBetween(rtCtx.since, lastRec.date) : null;
+      const prevRec = seq.length > 1 ? seq[seq.length - 2] : null;
+      const prevAbove = !!(prevRec && !prevRec.belowLod && Number(prevRec.val) >= nadir + 2);
+      const possibleBounce = !prevAbove && mAfterRt != null && mAfterRt >= 6 && mAfterRt <= 24;
+      return {
+        state: 'recurrence',
+        nadir,
+        possibleBounce,
+        detail: '最新 ' + last + ' 较最低值 ' + nadir + ' 升高 ≥2 ng/ml（p118 Phoenix 标准）' +
+          (possibleBounce ? '；⚠ 位于放疗后 6–24 个月且仅单次达标，建议复测排除 PSA 反跳（Bounce）' : '')
+      };
     }
     const prev = seq.length > 1 ? Number(seq[seq.length - 2].val) : null;
-    if (prev != null && last > prev && last > nadir) {
+    if (prev != null && !lastRec.belowLod && last > prev && last > nadir) {
       return { state: 'pending', nadir, detail: '最新 ' + last + ' 较前次 ' + prev + ' 上升但未达 nadir+2（' + (nadir + 2).toFixed(2) + '），需继续复查' };
     }
     return { state: 'none', nadir, detail: '距 nadir+2（' + (nadir + 2).toFixed(2) + '）尚差 ' + Math.max(0, nadir + 2 - last).toFixed(2) };
@@ -689,8 +831,9 @@
     if (castration.status === 'noncastrate') {
       return { state: 'not_castrate', confirmed: false, detail: '最新睾酮 ' + castration.detail + '，未达去势水平，不能诊断 nmCRPC' };
     }
-    for (let i = 2; i < (seq || []).length; i++) {
-      const a = seq[i - 2], b = seq[i - 1], c = seq[i];
+    const measurable = (seq || []).filter(x => x && !x.belowLod);
+    for (let i = 2; i < measurable.length; i++) {
+      const a = measurable[i - 2], b = measurable[i - 1], c = measurable[i];
       const d1 = daysBetween(a.date, b.date), d2 = daysBetween(b.date, c.date);
       if (d1 != null && d2 != null && d1 >= 7 && d2 >= 7 &&
           Number(b.val) > Number(a.val) && Number(c.val) > Number(b.val) &&
@@ -702,7 +845,7 @@
     return { state: 'none', confirmed: false, detail: '去势状态下 PSA 未达进展标准（需连续 2 次间隔≥1 周上升、较基础值升高>50% 且 PSA≥2 ng/ml）' };
   }
 
-  /* ---------- mCRPC PSA 进展（附录 11.3） ---------- */
+  /* ---------- mCRPC PSA 进展（附录 11.3 / PCWG3） ---------- */
   function mCrpcProgress(p, seq, castration) {
     if (!isM1(p)) return null;
     if (!castration || castration.status === 'unknown') {
@@ -715,12 +858,20 @@
       return { state: 'not_castrate', confirmed: false, detail: 'M1 但最新睾酮未达去势水平，不能诊断 mCRPC' };
     }
     if (!seq || seq.length < 2) return { state: 'none', confirmed: false, detail: '' };
-    const nadir = Math.min.apply(null, seq.map(x => Number(x.val)));
-    const last = seq[seq.length - 1], prevLast = seq[seq.length - 2];
-    const rise25 = nadir > 0 ? Number(last.val) >= nadir * 1.25 : Number(last.val) >= nadir + 2;
-    if (rise25 && Number(last.val) - nadir >= 2 && Number(last.val) > Number(prevLast.val) &&
-        (daysBetween(prevLast.date, last.date) || 0) >= 21) {
-      return { state: 'confirmed', confirmed: true, detail: 'PSA 较最低值 ' + nadir + ' 升高≥25% 且绝对差≥2 ng/ml，间隔≥3 周确认（p215）' };
+    /* 扫描去势后序列：寻找谷底后经≥3周二次确认的进展，避免单点跃升误判或换线后掩盖。 */
+    let runMin = Number(seq[0].val);
+    for (let i = 1; i < seq.length; i++) {
+      const cur = seq[i];
+      const prev = seq[i - 1];
+      if (!cur.belowLod && !prev.belowLod) {
+        const curV = Number(cur.val), prevV = Number(prev.val);
+        const rise25 = runMin > 0 ? curV >= runMin * 1.25 : curV >= runMin + 2;
+        if (rise25 && (curV - runMin) >= 2 && curV > prevV && prevV > runMin &&
+            (daysBetween(prev.date, cur.date) || 0) >= 21) {
+          return { state: 'confirmed', confirmed: true, detail: 'PSA 较最低值 ' + runMin + ' 升高≥25% 且绝对差≥2 ng/ml，' + prev.date + '→' + cur.date + ' 间隔≥3 周确认（p215）' };
+        }
+      }
+      if (Number(cur.val) < runMin) runMin = Number(cur.val);
     }
     return { state: 'none', confirmed: false, detail: '' };
   }
@@ -764,6 +915,28 @@
     return { level: 'unknown', label: '负荷未评估', basis: '缺转移灶数量/部位，无法判高/低瘤负荷' };
   }
 
+  /* ---------- LATITUDE 高危 mHSPC 判定（满足 ≥2 项：Gleason≥8、≥3处骨/转移灶、内脏转移） ---------- */
+  function latitudeHighRisk(p) {
+    const factors = [];
+    const gTot = (() => {
+      const bio = pickBiopsyPathology(p);
+      if (bio && bio.gleasonTotal != null) return Number(bio.gleasonTotal);
+      const m = String((p && p.gleason) || '').match(/=(\d+)/);
+      return m ? Number(m[1]) : null;
+    })();
+    if (gTot != null && gTot >= 8) factors.push('Gleason≥8');
+    const count = p && p.metCount != null ? Number(p.metCount) : null;
+    if (count != null && count >= 3) factors.push('≥3 处转移灶');
+    if (p && p.visceralMet === true) factors.push('内脏转移');
+    if (factors.length >= 2) {
+      return { highRisk: true, label: 'LATITUDE 高危', criteriaCount: factors.length, basis: '满足 ' + factors.join(' + ') };
+    }
+    if (gTot == null && count == null && (!p || p.visceralMet == null)) {
+      return { highRisk: null, label: 'LATITUDE 未评估', criteriaCount: 0, basis: '缺 Gleason/转移灶数/内脏转移信息' };
+    }
+    return { highRisk: false, label: 'LATITUDE 非高危', criteriaCount: factors.length, basis: factors.length ? ('仅满足 1 项：' + factors[0]) : '未满足 LATITUDE 高危条件' };
+  }
+
   /* ---------- 事件与最近接触 ---------- */
   function hasEvent(p, type) {
     return (p && p.events ? p.events : []).some(e => e && e.type === type);
@@ -795,14 +968,16 @@
     return rows.length ? rows.map(r => r.date).sort().pop() : null;
   }
 
-  function lastContact(p) {
+  function lastContact(p, today) {
+    const cap = today || localToday();
     const dates = [];
-    if (p.lastFollowupDate) dates.push(p.lastFollowupDate);
-    (p.psa || []).forEach(x => dates.push(x.date));
-    (p.testo || []).forEach(x => dates.push(x.date));
-    (p.events || []).forEach(x => dates.push(x.date));
-    (p.medications || []).forEach(x => { if (x.startDate) dates.push(x.startDate); if (x.endDate) dates.push(x.endDate); });
-    const valid = dates.filter(Boolean).sort();
+    if (p && p.lastFollowupDate) dates.push(p.lastFollowupDate);
+    ((p && p.psa) || []).forEach(x => dates.push(x.date));
+    ((p && p.testo) || []).forEach(x => dates.push(x.date));
+    ((p && p.events) || []).forEach(x => dates.push(x.date));
+    ((p && p.medications) || []).forEach(x => { if (x.startDate) dates.push(x.startDate); if (x.endDate) dates.push(x.endDate); });
+    ((p && p.outcomes) || []).forEach(x => { if (x.eventDate) dates.push(x.eventDate); if (x.lastContactDate) dates.push(x.lastContactDate); });
+    const valid = dates.filter(d => d && d <= cap).sort();
     return valid.length ? valid[valid.length - 1] : null;
   }
 
@@ -1178,26 +1353,31 @@
     const ctx = ctxSeq.ctx, seq = ctxSeq.seq;
     const allPsa = (p.psa || []).slice().sort((a, b) => String(a.date).localeCompare(String(b.date)) || (a.id || 0) - (b.id || 0));
     const surgeryCtx = surgeryContext(p);
-    const bcrSeq = surgeryCtx && surgeryCtx.since ? allPsa.filter(x => x.date >= surgeryCtx.since) : seq;
+    const rtCtx = !surgeryCtx ? rtContext(p) : null;
+    /* 术后动力学严格晚于手术日（避免把手术当日的术前高值混入术后 nadir/PSADT） */
+    const bcrSeq = surgeryCtx && surgeryCtx.since ? allPsa.filter(x => x.date > surgeryCtx.since) : seq;
+    const rtSeq = rtCtx && rtCtx.since ? allPsa.filter(x => x.date > rtCtx.since) : seq;
     const strata = cscoStrata(p);
     const castration = castrationState(p, todayIso);
-    /* P0-02：BCR/临床治愈必须以“手术历史”判定，不能看当前最新一条治疗线。 */
+    /* P0-02：BCR/临床治愈必须以“手术/放疗历史”独立判定，不能被后续挽救 ADT 覆盖。 */
     const bcr = surgeryCtx
       ? rpBcr(p, surgeryCtx, allPsa)
-      : (ctx.kind === 'rt' ? rtBcr(seq) : { state: 'none', detail: '' });
+      : (rtCtx ? rtBcr(rtSeq, rtCtx) : (ctx.kind === 'rt' ? rtBcr(seq, null) : { state: 'none', detail: '' }));
     const bcrEvent = hasEvent(p, '生化复发确认');
     const bcrConfirmed = bcr.state === 'recurrence' || bcr.state === 'persistent' || bcrEvent;
     const cure = surgeryCtx ? clinicalCure(p, surgeryCtx, allPsa) : null;
     /* CRPC 判定用哪个 PSA 序列：
-       有睾酮记录（去势状态可算）时用全序列——去势抵抗的进展常发生在
-       上一线治疗期间，若锚定在最新治疗线开始日，换线前的连续上升会被
-       整段排除，自动判定永远出不来；无睾酮记录时仍按治疗情境序列，
-       避免把 ADT 前的基线 PSA 误当去势期进展。 */
-    const crpcSeq = (castration && castration.source === 'testosterone') ? allPsa : seq;
+       锚定在首次去势/ADT 启动日期之后——既避免换线后漏检上一线去势期进展，
+       又杜绝把诊断前/术前/主动监测期的历史 PSA 上升误判为 CRPC。 */
+    const adtStart = adtStartDateOf(p);
+    const crpcSeq = (castration && castration.source === 'testosterone')
+      ? (adtStart ? allPsa.filter(x => x.date >= adtStart) : allPsa)
+      : seq;
     const crpc = needsCastration(p) ? nmCrpc(p, crpcSeq, castration) : null;
     const mprog = isM1(p) ? mCrpcProgress(p, crpcSeq, castration) : null;
-    const metricSeq = surgeryCtx ? bcrSeq : seq;
-    const psadt = psadtMonths(metricSeq);
+    const metricSeq = surgeryCtx ? bcrSeq : (rtCtx ? rtSeq : seq);
+    const fit = psadtFit(metricSeq);
+    const psadt = fit ? fit.months : null;
     const psav = psavPerYear(metricSeq);
     const nadir = metricSeq.length ? Math.min.apply(null, metricSeq.map(x => Number(x.val))) : null;
     const plan = cscoFollowupPlan(p, ctx, bcr, todayIso, surgeryCtx, bcrEvent);
@@ -1213,8 +1393,8 @@
     }
 
     const facts = {
-      ctx, seq, strata, castration, bcr, bcrEvent, bcrConfirmed, cure, crpc, mprog, surgeryCtx,
-      psadt, psav, nadir, plan, asProgress,
+      ctx, seq, strata, castration, bcr, bcrEvent, bcrConfirmed, cure, crpc, mprog, surgeryCtx, rtCtx, adtStart,
+      psadt, psadtFit: fit, psav, nadir, plan, asProgress,
       metastasis: metastasisEvidence(p)
     };
     facts.disease = deriveDiseaseStatus(p, facts);
@@ -1224,14 +1404,15 @@
   }
 
   return {
-    NGDL_PER_NMOL, CASTRATE_NGDL, DEEP_CASTRATE_NGDL,
-    addMonths, addDays, monthsBetween, daysBetween, fmtPsa,
+    NGDL_PER_NMOL, CASTRATE_NGDL, DEEP_CASTRATE_NGDL, DAYS_PER_MONTH,
+    localToday, addMonths, addDays, monthsBetween, daysBetween, ageAtDiag, fmtPsa,
     isupOf, parseStage, clinicalStageOf, pathologicStageOf, isM1, mStageSummaryOf, mStageOf,
     metastasisEvidence, pickBiopsyPathology, pickPostopPathology,
     toNgdl, fromNgdl,
-    activeTreatmentLine, treatmentContext, surgeryContext, isSurgeryText, postSeq, linReg, psadtMonths, psavPerYear,
+    activeTreatmentLine, treatmentContext, surgeryContext, rtContext, adtStartDateOf, isSurgeryText, isRtText,
+    postSeq, linReg, psadtFit, psadtMonths, psavPerYear, psaKinetics,
     cscoStrata, clinicalCure, castrationState, rpBcr, rtBcr, nmCrpc, mCrpcProgress,
-    highRecurrenceRisk, tumorBurden, hasEvent, hasMetEvent, lastPsaDate, lastTestoDate,
+    highRecurrenceRisk, tumorBurden, latitudeHighRisk, hasEvent, hasMetEvent, lastPsaDate, lastTestoDate,
     eventDateByTypes, eventDateByTypesAfter, clinicalRecordDate, lastContact, needsCastration, itemLastDone,
     cscoFollowupPlan, deriveDiseaseStatus, warningOf, dataIssuesOf, assess
   };

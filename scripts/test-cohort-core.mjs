@@ -160,3 +160,13 @@ test('buildOverview 生成饼图 bucket 与 ids，筛选计数可复现', () => 
   const bucket = o.pies.treatment.find(x => x.key === 'surgery');
   assert.deepEqual(bucket.ids, ['A']);
 });
+
+test('M1：总览诊断年龄按 birth+diag_date 计算而非当前年龄，且缺失年龄单列不丢分母', () => {
+  const p1 = patient({ id: 'A1', birth: '1955-01-01', date: '2020-01-01', age: 71 }); // 诊断时 65 岁 (60_69)
+  const p2 = patient({ id: 'A2', birth: null, date: '2020-01-01', age: null });       // 年龄缺失 (unknown)
+  const o = K.buildOverview([p1, p2], { today: '2026-01-01', assess: p => C.assess(p, '2026-01-01') });
+  assert.equal(o.kpis.medianAge, 65, '中位诊断年龄应为 65 而非当前年龄 71');
+  assert.equal(o.pies.age.find(x => x.key === '60_69').n, 1);
+  assert.equal(o.pies.age.find(x => x.key === 'unknown').n, 1);
+  assert.equal(o.pies.age.reduce((s, x) => s + x.n, 0), 2, '年龄缺失患者不得被排除分母');
+});

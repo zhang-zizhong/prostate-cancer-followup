@@ -16,7 +16,7 @@
   --brand:#00694B; --brand-deep:#003D2C; --brand-bright:#00A870;
   --t-sage:#E8F1E4; --s-olive:#6B8E23;
   /* V4 柔和化：砖红 #A8443C 代正红、琥珀 #E0AE33 代柠檬黄；深红/深琥珀用于浅底文字 */
-  --red-deep:#8A342D; --amber-deep:#8A6A12; --t-clay:#F6E7E4;
+  --red-deep:#8A342D; --amber-deep:#8A6A12; --t-clay:#F6E7E4; --ink-muted:#5A5A5A;
   /* V4 浅色条：替代纯黑横条，浅底黑字 */
   --bar:#E9EDE6; --bar-2:#DFE6DC; --bar-line:#C3CFC0;
   --disp:"Futura","Avenir Next","PingFang SC",sans-serif;
@@ -967,9 +967,9 @@ html{
     repeating-linear-gradient(135deg, rgba(17,17,17,.022) 0 2px, transparent 2px 26px),
     radial-gradient(rgba(17,17,17,.05) 1px, transparent 1.4px)!important;
   background-size:auto,auto,auto,auto,auto,22px 22px!important;
-  background-attachment:fixed!important;
+  background-attachment:scroll!important;
 }
-main{z-index:1;position:relative}
+main{z-index:1!important;position:relative}
 header{z-index:60}
 .section{position:relative;z-index:1}
 /* 登录页层级由 .pcd-login-lock 与 #loginScreen 固定定位统一管理 */
@@ -1067,7 +1067,7 @@ header{z-index:60}
 .ws2-modal{animation:cxPop .3s var(--ease-pop)}
 @keyframes cxPop{from{opacity:0;transform:translateY(18px) scale(.97)}to{opacity:1;transform:none}}
 .toast.show{animation:cxToast .35s var(--ease-pop)}
-@keyframes cxToast{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@keyframes cxToast{from{opacity:0;transform:translate(-50%,14px)}to{opacity:1;transform:translate(-50%,0)}}
 /* 登录右栏色纸 */
 /* 登录表单配色已在登录页专段定义 */
 
@@ -2071,9 +2071,12 @@ header .btn-logout:hover,.btn-logout:hover{background:#EFC65C!important;color:#2
 }
 .cx-hscroll:hover>i{background:var(--brand-deep)}
 .cx-hscroll:active>i{background:#00281C}
-/* 原生滚动条彻底隐藏，避免与自绘条重叠成两条 */
-.tl-box .tl-track-wrap{scrollbar-width:none!important;-ms-overflow-style:none!important}
+/* 原生滚动条彻底隐藏，避免与自绘条重叠成两条；禁用 smooth 保证拖拽与滚轮 1:1 跟手 */
+.tl-box .tl-track-wrap{scrollbar-width:none!important;-ms-overflow-style:none!important;scroll-behavior:auto!important;overscroll-behavior-x:contain}
+.tl-box .tl-viewport.scrollable .tl-track-wrap{cursor:grab}
+.tl-box .tl-viewport.scrollable .tl-track-wrap.cx-grabbing{cursor:grabbing!important;user-select:none!important}
 .tl-box .tl-track-wrap::-webkit-scrollbar{height:0!important;width:0!important;display:none!important}
+.cx-hscroll{touch-action:none}
 .tl-box .tl-viewport{border-top:0!important;padding-bottom:0!important}
 .tl-box .tl-track{padding-bottom:10px!important}
 
@@ -4287,3 +4290,348 @@ header h1 .brand-mark,.brand-mark{background:var(--brand)!important;color:#fff!i
 .mnp-row span{display:block;font-family:var(--num);font-size:10.5px;color:#4F5A51;margin-top:2px}
 .mnp-row i{display:block;font-style:normal;font-size:10.5px;color:var(--brand-deep);margin-top:2px}
 .mnp-row em{display:block;font-style:normal;font-size:11px;color:#3F4A42;line-height:1.55;margin-top:3px}
+
+/* =========================================================================
+ * V28 · 悬停抬升防模糊治理（保留悬浮动效，消除字图发糊）
+ * -------------------------------------------------------------------------
+ * 根因：
+ *   1. 全站卡片/面板/行/按钮悬停使用 transform:translate(-3px,-3px) 与
+ *      transition:transform，在 Chromium/Edge（尤其 Windows 125%/150% DPI
+ *      缩放、CSS Grid 非整数像素坐标列、或大型/嵌套容器如 .panel + .ws2-card）
+ *      下会将盒子提升为 GPU 合成层并在非整数物理像素处双线性采样，同时关闭
+ *      ClearType 次像素抗锯齿，导致部分框悬浮起来后框内文字与细线明显发糊。
+ *   2. .ov-kpi.clickable:hover / .wb-card.clickable:hover / .mgmt-row:hover
+ *      叠加了 filter:brightness(...)，.ov-kpi 带有随机小角度旋转 .cx-tilt 与
+ *      数字 transform:scale(1.05)，进一步触发离屏光栅化发糊。
+ *   3. aurora-glass.css / glass-theme.css 中高特异性选择器（如
+ *      #overviewClinical .pie-card、.patient-card:has(.card-body.open) 等）
+ *      残留的 backdrop-filter:blur(...) 未被低特异性规则覆盖，与悬停合成叠
+ *      加放大了模糊问题。
+ * 修复：
+ *   - 保留悬浮抬升与硬投影动效，改用 position:relative + top/left 过渡位移，
+ *     始终留在主文档绘制层、逐像素对齐并保留原生 ClearType 清晰渲染；
+ *   - 清除悬停态多余的 transform / scale / rotate / filter:brightness；
+ *   - 彻底关闭旧玻璃主题残留的高特异性 backdrop-filter。
+ * ========================================================================= */
+
+/* ---------- 1. 彻底清除旧玻璃主题残留的 backdrop-filter ---------- */
+#overviewClinical .pie-card,
+#overviewClinical .pie-card:hover,
+.patient-card,
+.patient-card:hover,
+.patient-card:has(.card-body.open),
+.patient-card:has(.card-body.open):hover,
+#editPanel,
+#editPanel:hover,
+#editPanel.mobile-open #edit-title,
+.panel,.ov-panel,.chart-card,.pie-card,.workbench,.toolbar,
+.filter-bar,.filter-bar.show,.workspace-label,header .user-badge,
+.detail-grid,.psa-chart-box,.tl-box,.med-tl-box,.pt-quality,
+.pt-section,.edit-section,.pt-hero,.med-form-card,.med-list-card,
+.med-preview-card,.sum-grid section,.edit-savebar,
+.np-dialog,.np-head,.np-foot,.date-picker-popup,.med-note-pop,
+.toast,#lightbox,.modal-mask,.ws2-modal-mask,.login-shell{
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
+}
+
+/* ---------- 2. 取消小角度旋转、数字缩放与悬停亮度滤镜 ---------- */
+.cx-tilt,.cx-tilt:hover{transform:none!important}
+.ov-kpi-value,.stat-val,.wb-num,
+.ov-kpi:hover .ov-kpi-value,.stat-card:hover .stat-val{
+  transform:none!important;transition:none!important;
+}
+.ov-kpi.clickable:hover,.stat-card.clickable:hover,.wb-card.clickable:hover{
+  filter:none!important;
+}
+
+/* ---------- 3. 全卡 / 面板悬停抬升：改走 top/left，清晰不模糊 ---------- */
+.ov-kpi,.stat-card,.wb-card,.panel,.ov-panel,.chart-card,.pie-card,.ws2-card,
+.ws2-plan-item,.ws2-option,.med-item,.ws2-episode,.ws2-summary-card,.record-menu-btn{
+  position:relative;top:0;left:0;
+  transition:top .18s var(--ease-out),left .18s var(--ease-out),
+    box-shadow .18s var(--ease-out),border-color .18s,background-color .18s;
+}
+.ov-kpi:hover,.stat-card:hover,.wb-card:hover,.panel:hover,.ov-panel:hover,.chart-card:hover,
+.pie-card:hover,.ws2-card:hover,.ws2-plan-item:hover,.ws2-option:hover,.med-item:hover,
+.ws2-episode:hover,.ws2-summary-card:hover,.record-menu-btn:hover,
+.ov-kpi.clickable:hover,.stat-card.clickable:hover,.wb-card.clickable:hover{
+  top:-3px;left:-3px;
+  transform:none!important;filter:none!important;
+  z-index:3;
+}
+
+/* 患者队列卡：保持只过渡位移，避免重渲染闪色 */
+.patient-card{
+  position:relative;top:0;left:0;
+  transition:top .16s var(--ease-out),left .16s var(--ease-out)!important;
+}
+.patient-card:hover{
+  top:-3px;left:-3px;
+  transform:none!important;filter:none!important;
+  z-index:3;
+}
+
+/* ---------- 4. 其余悬浮抬升控件同步改走 top/left ---------- */
+.ws2-visit-entry{
+  position:relative;top:0;left:0;
+  transition:top .15s var(--ease-out),left .15s var(--ease-out),box-shadow .15s var(--ease-out)!important;
+}
+.ws2-visit-entry:hover{top:-2px;left:-2px;transform:none!important}
+
+.ws2-alert{
+  position:relative;top:0;left:0;
+  transition:top .15s var(--ease-out),left .15s var(--ease-out),box-shadow .15s var(--ease-out);
+}
+.ws2-alert.yellow:hover,.ws2-alert.red:hover,.ws2-alert.green:hover{
+  top:-2px;left:-2px;transform:none!important;
+}
+
+#edit-content .empty-hint{
+  top:0;left:0;
+  transition:top .2s var(--ease-out),left .2s var(--ease-out),box-shadow .2s var(--ease-out);
+}
+#edit-content .empty-hint:hover{top:-4px;left:-4px;transform:none!important}
+
+.ws2-epchip{
+  top:0;left:0;
+  transition:background-color .15s var(--ease-out),color .15s var(--ease-out),
+    box-shadow .15s var(--ease-out),top .15s var(--ease-out),left .15s var(--ease-out);
+}
+.ws2-epchip:not(.active):not(.add):hover,
+.ws2-epchip.active,.ws2-epchip.active:hover{
+  top:-1px;left:-1px;transform:none!important;
+}
+
+.ws2-back{
+  position:relative;top:0;left:0;
+  transition:background-color .15s,box-shadow .15s,top .15s,left .15s;
+}
+.ws2-back:hover,.ws2-back:active{top:-1px;left:-1px;transform:none!important}
+
+.btn{
+  top:0;left:0;
+  transition:top .12s var(--ease-out),left .12s var(--ease-out),
+    box-shadow .12s,background-color .12s,border-color .12s;
+}
+.btn-primary:hover,.btn-outline:hover{top:-2px;left:-2px;transform:none!important}
+.btn:active{top:1px;left:1px;transform:none!important}
+.btn:disabled:hover,.btn:disabled:active{top:0;left:0;transform:none!important}
+
+.login-box .btn{
+  top:0;left:0;
+  transition:top .16s var(--ease-out),left .16s var(--ease-out),
+    box-shadow .16s var(--ease-out),background-color .16s;
+}
+.login-box .btn:hover{top:-3px;left:-3px;transform:none!important}
+.login-box .btn:active{top:1px;left:1px;transform:none!important}
+
+.login-box .login-intro-link{
+  position:relative;top:0;left:0;
+  transition:top .16s var(--ease-out),left .16s var(--ease-out),
+    box-shadow .16s var(--ease-out),background-color .16s;
+}
+.login-box .login-intro-link:hover{top:-2px;left:-2px;transform:none!important}
+.login-box .login-intro-link:active{top:1px;left:1px;transform:none!important}
+.login-box .login-intro-link .lil-arrow{
+  position:relative;left:0;transition:left .16s var(--ease-out);
+}
+.login-box .login-intro-link:hover .lil-arrow{left:3px;transform:none!important}
+
+/* ---------- 5. 列表行横移与顶栏页签 ---------- */
+.mgmt-list{overflow-x:hidden}
+.mgmt-row{
+  position:relative;left:0;
+  transition:left .15s var(--ease-out)!important;
+}
+.mgmt-row:hover{left:3px;transform:none!important;filter:none!important}
+.mgmt-row.selected,.mgmt-row.selected:hover{left:0!important;transform:none!important}
+
+.user-row{
+  position:relative;left:0;
+  transition:background-color .15s,left .15s var(--ease-out);
+}
+.user-row:hover{left:3px;transform:none!important}
+
+header .nav-tab:hover{transform:none!important}
+
+/* ---------- 6. 移动端全屏浮层与打印态保护 ---------- */
+@media(max-width:860px){
+  #editPanel.mobile-open,#editPanel.mobile-open:hover{
+    position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;
+    transform:none!important;filter:none!important;
+  }
+  #editPanel.mobile-open.cx-scrolling .ws2-card:hover,
+  #editPanel.mobile-open.cx-scrolling .ws2-episode:hover{
+    top:0!important;left:0!important;transform:none!important;
+  }
+}
+@media print{
+  .ws2-epchip.active,.ws2-epchip.active:hover{
+    top:0!important;left:0!important;transform:none!important;
+  }
+}
+
+/* =========================================================================
+ * V29 · 全站前端显示细节系统性修复
+ * -------------------------------------------------------------------------
+ * 1. 患者工作台头部 .ws2-meta-strip / .ws2-name .ws2-warn 排版与反差保护
+ * 2. 患者工作台待办折叠条 .ws2-alerts-fold 构成主义样式补全
+ * 3. 工作台头部「删除」(.btn-danger) 独立红系高对比样式（不再误套琥珀黄）
+ * 4. 患者队列 .table-head 与 .patient-card .card-header 逐列像素对齐
+ * 5. PSA 曲线 线性/对数 切换按钮样式（替代内联 !important）
+ * 6. .wb-card / .ov-kpis 边框负边距校正 + 患者图例圆点颜色修复
+ * ========================================================================= */
+
+/* ---------- 1. 工作台头部元数据带 + 姓名行预警徽章 ---------- */
+.ws2-name{
+  display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;
+}
+.ws2-name .ws2-badge.ws2-warn{
+  font-size:11px!important;line-height:1.35;padding:3px 9px!important;
+}
+#edit-title[class*=tone-] .ws2-name .ws2-badge.ws2-warn.tone-yellow,
+.panel-title[class*=tone-] .ws2-name .ws2-badge.ws2-warn.tone-yellow{
+  background:#FFF7E2!important;color:#6B4E0A!important;border:2px solid #6B4E0A!important;
+}
+#edit-title[class*=tone-] .ws2-name .ws2-badge.ws2-warn.tone-green,
+.panel-title[class*=tone-] .ws2-name .ws2-badge.ws2-warn.tone-green{
+  background:#00603F!important;color:#fff!important;
+}
+#edit-title[class*=tone-] .ws2-name .ws2-badge.ws2-warn.tone-red,
+.panel-title[class*=tone-] .ws2-name .ws2-badge.ws2-warn.tone-red{
+  background:#7E2F29!important;color:#fff!important;
+}
+#edit-title[class*=tone-] .ws2-name .ws2-badge.ws2-warn.tone-gray,
+#edit-title[class*=tone-] .ws2-name .ws2-badge.ws2-warn.tone-pending,
+.panel-title[class*=tone-] .ws2-name .ws2-badge.ws2-warn.tone-gray,
+.panel-title[class*=tone-] .ws2-name .ws2-badge.ws2-warn.tone-pending{
+  background:#3F4A42!important;color:#fff!important;
+}
+
+.ws2-meta-strip{
+  display:flex;flex-wrap:wrap;align-items:center;gap:4px 7px;
+  margin-top:8px;font-family:var(--body);font-size:12px;font-weight:500;line-height:1.5;
+  color:#4C574E;
+}
+.ws2-meta-strip .ws2-meta-sep{opacity:.5;user-select:none}
+.ws2-meta-strip .ws2-meta-hi{font-weight:700;color:var(--ink)}
+.ws2-meta-strip .ws2-meta-amber{
+  display:inline-flex;align-items:center;padding:1px 7px;font-weight:700;
+  background:#FBF1D8;color:#5E4306;border:1px solid #C9971F;
+}
+.ws2-meta-strip .ws2-meta-red{
+  display:inline-flex;align-items:center;padding:1px 7px;font-weight:700;
+  background:#FFF1EF;color:#8A1E17;border:1px solid #C96A62;
+}
+/* 深色风险头部（红/绿/灰/待评）下反白并保证语义标签清晰可读 */
+#edit-title.tone-green .ws2-meta-strip,
+#edit-title.tone-red .ws2-meta-strip,
+#edit-title.tone-gray .ws2-meta-strip,
+#edit-title.tone-pending .ws2-meta-strip,
+.panel-title.tone-green .ws2-meta-strip,
+.panel-title.tone-red .ws2-meta-strip,
+.panel-title.tone-gray .ws2-meta-strip,
+.panel-title.tone-pending .ws2-meta-strip{
+  color:rgba(255,255,255,.90)!important;
+}
+#edit-title.tone-green .ws2-meta-strip .ws2-meta-hi,
+#edit-title.tone-red .ws2-meta-strip .ws2-meta-hi,
+#edit-title.tone-gray .ws2-meta-strip .ws2-meta-hi,
+#edit-title.tone-pending .ws2-meta-strip .ws2-meta-hi,
+.panel-title.tone-green .ws2-meta-strip .ws2-meta-hi,
+.panel-title.tone-red .ws2-meta-strip .ws2-meta-hi,
+.panel-title.tone-gray .ws2-meta-strip .ws2-meta-hi,
+.panel-title.tone-pending .ws2-meta-strip .ws2-meta-hi{
+  color:#fff!important;
+}
+/* 琥珀黄头部下深墨文字 */
+#edit-title.tone-yellow .ws2-meta-strip,
+.panel-title.tone-yellow .ws2-meta-strip{
+  color:#3D2E05!important;
+}
+#edit-title.tone-yellow .ws2-meta-strip .ws2-meta-hi,
+.panel-title.tone-yellow .ws2-meta-strip .ws2-meta-hi{
+  color:#111!important;
+}
+#edit-title.tone-yellow .ws2-meta-strip .ws2-meta-amber,
+.panel-title.tone-yellow .ws2-meta-strip .ws2-meta-amber{
+  background:rgba(255,255,255,.78)!important;color:#4A3A08!important;border-color:#6B4E0A!important;
+}
+
+/* ---------- 2. 工作台待办折叠条 .ws2-alerts-fold ---------- */
+.ws2-alerts-fold{
+  margin:10px 0 12px;border:2px solid var(--bar-line);border-left:7px solid var(--brand);
+  background:#fff;
+}
+.ws2-alerts-fold.tone-green{
+  background:#E7F2EA;border-color:var(--green);border-left-color:var(--green);color:#00543A;
+}
+.ws2-alerts-fold.tone-yellow{
+  background:#FBF1D8;border-color:var(--amber-deep);border-left-color:var(--yellow);color:#4A3A08;
+}
+.ws2-alerts-fold.tone-red{
+  background:var(--t-clay);border-color:var(--red);border-left-color:var(--red);color:var(--red-deep);
+}
+.ws2-alerts-fold>summary{
+  list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:9px 14px;cursor:pointer;font-family:var(--disp);font-size:12.5px;font-weight:700;
+  line-height:1.45;user-select:none;transition:background-color .15s;
+}
+.ws2-alerts-fold>summary::-webkit-details-marker{display:none}
+.ws2-alerts-fold>summary:hover{background:rgba(17,17,17,.04)}
+.ws2-alerts-fold[open]>summary{border-bottom:1px dashed rgba(17,17,17,.22)}
+.ws2-alerts-toggle{
+  flex:0 0 auto;font-size:11.5px;font-weight:700;padding:2px 9px;white-space:nowrap;
+  background:rgba(255,255,255,.72);border:1.5px solid currentColor;
+}
+.ws2-alerts-fold .ws2-alerts{
+  margin:0;padding:10px 12px 12px;background:rgba(255,255,255,.55);
+}
+
+/* ---------- 3. 工作台头部「删除」按钮：高对比红系样式 ---------- */
+#edit-title .ws2-head-actions .btn-danger,
+.panel-title[class*=tone-] .ws2-head-actions .btn-danger{
+  background:#FFF1EF!important;color:var(--red-deep)!important;
+  border:2px solid var(--red)!important;box-shadow:2px 2px 0 rgba(138,52,45,.28)!important;
+}
+#edit-title .ws2-head-actions .btn-danger:hover,
+.panel-title[class*=tone-] .ws2-head-actions .btn-danger:hover{
+  background:var(--red)!important;color:#fff!important;
+  border-color:#6B1A14!important;box-shadow:4px 4px 0 rgba(107,26,20,.38)!important;
+}
+
+/* ---------- 4. 患者队列表头与数据行逐列对齐 ---------- */
+.table-head{
+  grid-template-columns:88px 104px 52px 108px 86px minmax(180px,1fr) 82px 20px!important;
+  column-gap:10px!important;
+  padding-left:30px!important;padding-right:24px!important;
+  align-items:center;
+}
+.table-head>div:nth-child(7){text-align:right}
+@media(max-width:860px){
+  .table-head{display:none!important}
+}
+
+/* ---------- 5. PSA 线性/对数切换按钮 ---------- */
+.psa-scale-bar{display:flex;justify-content:flex-end;gap:6px;margin-bottom:6px}
+.psa-scale-btn{padding:2px 9px!important;font-size:11px!important;min-height:24px!important}
+.psa-scale-btn.active{
+  background:var(--brand)!important;color:#fff!important;border-color:var(--brand-deep)!important;
+}
+.psa-scale-btn.active:hover{
+  background:var(--brand-deep)!important;color:#fff!important;border-color:var(--brand-deep)!important;
+}
+
+/* ---------- 6. 卡片负边距校正与图例圆点修复 ---------- */
+.wb-cards .wb-card{margin-left:0!important}
+.ov-kpis,.stats,.kpis{padding-left:2px;padding-top:2px}
+.ov-kpis .ov-kpi,.stats .stat-card,.kpis .ov-kpi{margin-left:-2px;margin-top:-2px}
+#patients .legend>span:nth-child(2) .dot{background:var(--yellow)!important}
+
+@media print{
+  .ws2-meta-strip,.ws2-meta-strip .ws2-meta-hi{color:#000!important}
+  .ws2-alerts-fold,.ws2-alerts-fold.tone-green,.ws2-alerts-fold.tone-yellow,.ws2-alerts-fold.tone-red{
+    background:#fff!important;border-color:#000!important;color:#000!important;
+  }
+}

@@ -258,8 +258,9 @@
       chip.classList.remove('cx-c-misc');
       chip.classList.add(cls);
     });
-    /* 四个操作按钮：主操作 + 三个次操作各自取色 */
+    /* 操作按钮：主操作 + 次操作各自取色；危险操作（删除）保留红色语义，不套用次操作色纸 */
     head.querySelectorAll('.ws2-head-actions .btn').forEach((btn, i) => {
+      if (btn.classList.contains('btn-danger')) return;
       if (btn.dataset.cxa) return;
       btn.dataset.cxa = '1';
       btn.classList.add('cx-a' + Math.min(i, 3));
@@ -414,10 +415,6 @@
         else if (i === 0) cls = 'cx-k-blue';
         else cls = 'cx-k-tint cx-t' + (i % 7);
         cls.split(' ').forEach(c => k.classList.add(c));
-        if (i !== 0) {
-          k.style.setProperty('--cx-rot', ((rnd() - 0.5) * 0.5).toFixed(2) + 'deg');
-          k.classList.add('cx-tilt');
-        }
       });
     });
     /* 患者列表行：读取业务已渲染的风险圆点色，映射为语义类（绿=绿/黄=黄/红=红） */
@@ -531,18 +528,101 @@
       const wrap = vp.querySelector('.tl-track-wrap');
       if (!wrap) return;
       let bar = vp.querySelector('.cx-hscroll');
-      if (wrap.scrollWidth - wrap.clientWidth <= 4) { if (bar) bar.remove(); return; }
+      const maxScroll = wrap.scrollWidth - wrap.clientWidth;
+      if (maxScroll <= 4) { if (bar) bar.remove(); return; }
       if (!bar) {
         bar = el('div', 'cx-hscroll');
         bar.appendChild(el('i'));
         vp.appendChild(bar);
-        const jump = (ev) => {
+        /* 滑块精准跟手：点击滑块时保留抓取偏移量，点轨道空白时滑块居中对准指针，
+           且直接设 scrollLeft 并即时重绘滑块（无 smooth 滞后）。 */
+        let grabOffset = null;
+        bar.addEventListener('pointerdown', (ev) => {
+          ev.preventDefault();
+          const thumb = bar.firstElementChild;
           const r = bar.getBoundingClientRect();
-          const ratio = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width));
-          wrap.scrollLeft = ratio * (wrap.scrollWidth - wrap.clientWidth);
-        };
-        bindBarDrag(bar, jump);
+          const tr = thumb ? thumb.getBoundingClientRect() : null;
+          if (tr && ev.clientX >= tr.left && ev.clientX <= tr.right) {
+            grabOffset = ev.clientX - tr.left;
+          } else {
+            grabOffset = tr ? (tr.width / 2) : 20;
+          }
+          const applyPos = (eCur) => {
+            const br = bar.getBoundingClientRect();
+            const tw = thumb ? thumb.offsetWidth : 40;
+            const usable = Math.max(1, br.width - tw);
+            const leftPx = Math.min(usable, Math.max(0, eCur.clientX - br.left - grabOffset));
+            const span = Math.max(0, wrap.scrollWidth - wrap.clientWidth);
+            wrap.scrollLeft = (leftPx / usable) * span;
+            paintHScroll(wrap, bar);
+          };
+          applyPos(ev);
+          const id = ev.pointerId;
+          try { bar.setPointerCapture(id); } catch (e) {}
+          const move = (e2) => { if (e2.pointerId === id) applyPos(e2); };
+          const up = (e2) => {
+            if (e2 && e2.pointerId !== id) return;
+            grabOffset = null;
+            bar.removeEventListener('pointermove', move);
+            bar.removeEventListener('pointerup', up);
+            bar.removeEventListener('pointercancel', up);
+            try { bar.releasePointerCapture(id); } catch (e) {}
+          };
+          bar.addEventListener('pointermove', move);
+          bar.addEventListener('pointerup', up);
+          bar.addEventListener('pointercancel', up);
+        });
         wrap.addEventListener('scroll', () => paintHScroll(wrap, bar), { passive: true });
+      }
+      /* 轨道本体增强：桌面鼠标按住拖拽平移 + 滚轮横滑，节点点击不受影响 */
+      if (!wrap.dataset.cxTlPan) {
+        wrap.dataset.cxTlPan = '1';
+        let dragging = false, moved = false, startX = 0, startL = 0, pid = null;
+        wrap.addEventListener('pointerdown', (ev) => {
+          if (ev.pointerType !== 'mouse' || ev.button !== 0) return;
+          if (wrap.scrollWidth <= wrap.clientWidth + 4) return;
+          dragging = true; moved = false; startX = ev.clientX; startL = wrap.scrollLeft; pid = ev.pointerId;
+        });
+        const onMove = (ev) => {
+          if (!dragging || ev.pointerId !== pid) return;
+          const dx = ev.clientX - startX;
+          if (!moved && Math.abs(dx) > 5) {
+            moved = true;
+            wrap.classList.add('cx-grabbing');
+            try { wrap.setPointerCapture(pid); } catch (e) {}
+          }
+          if (moved) {
+            wrap.scrollLeft = startL - dx;
+            const b = vp.querySelector('.cx-hscroll');
+            if (b) paintHScroll(wrap, b);
+          }
+        };
+        const onUp = (ev) => {
+          if (!dragging || (ev && ev.pointerId !== pid)) return;
+          const wasMoved = moved;
+          dragging = false; moved = false;
+          wrap.classList.remove('cx-grabbing');
+          try { wrap.releasePointerCapture(pid); } catch (e) {}
+          if (wasMoved) {
+            const swallow = (ce) => { ce.preventDefault(); ce.stopPropagation(); };
+            wrap.addEventListener('click', swallow, { capture: true, once: true });
+            setTimeout(() => wrap.removeEventListener('click', swallow, true), 80);
+          }
+        };
+        wrap.addEventListener('pointermove', onMove);
+        wrap.addEventListener('pointerup', onUp);
+        wrap.addEventListener('pointercancel', onUp);
+        wrap.addEventListener('wheel', (ev) => {
+          const span = wrap.scrollWidth - wrap.clientWidth;
+          if (span <= 4) return;
+          const delta = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
+          if (!delta) return;
+          const next = Math.max(0, Math.min(span, wrap.scrollLeft + delta));
+          if (Math.abs(next - wrap.scrollLeft) > 0.5) {
+            ev.preventDefault();
+            wrap.scrollLeft = next;
+          }
+        }, { passive: false });
       }
       paintHScroll(wrap, bar);
     });
@@ -899,13 +979,14 @@
     '90,90,90': 'cx-r-gray', '42,78,134': 'cx-r-pending'
   };
   function tintRow(row) {
-    const dot = row.querySelector('.risk-dot');
-    if (!dot) return;
-    const rgb = (getComputedStyle(dot).backgroundColor.match(/\d+/g) || []).slice(0, 3).join(',');
-    const cls = RISK_CLASS[rgb];
-    if (!cls || row.classList.contains(cls)) return;
-    Object.values(RISK_CLASS).forEach(c => row.classList.remove(c));
-    row.classList.add(cls);
+    /* 直接复用 renderMgmt 输出的 risk-* 类，彻底消除 getComputedStyle 强制同步重排 */
+    const map = { 'risk-green': 'cx-r-green', 'risk-yellow': 'cx-r-yellow', 'risk-red': 'cx-r-red', 'risk-gray': 'cx-r-gray', 'risk-pending': 'cx-r-pending' };
+    for (const [rk, cx] of Object.entries(map)) {
+      if (row.classList.contains(rk)) {
+        if (!row.classList.contains(cx)) row.classList.add(cx);
+        return;
+      }
+    }
   }
   function tintRows() {
     document.querySelectorAll('#mgmtList .mgmt-row').forEach(tintRow);

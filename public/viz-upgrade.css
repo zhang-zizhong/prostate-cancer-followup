@@ -1,0 +1,178 @@
+/*!
+ * 前列腺癌随访与科研数据库 · 全景可视化与科研分析台样式 (M3 + M4)
+ * 严守「松绿构成」视觉语言：主色 #00694B、直角硬朗网格、砖红 #A8443C 仅用于临床警示
+ */
+
+/* ===== 单患者四轨同轴临床驾驶舱 ===== */
+.ck-card { padding: 14px 16px; border: 1px solid #d5e2dc; }
+.ck-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.ck-toolbar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.ck-group { display: inline-flex; border: 1px solid #cfdcd6; background: #f6faf8; }
+.ck-btn { border: 0; border-right: 1px solid #d9e4df; background: transparent; color: #365247; font-size: 11px; font-weight: 600; padding: 4px 8px; cursor: pointer; font-family: inherit; }
+.ck-btn:last-child { border-right: 0; }
+.ck-btn:hover { background: #e8f2ee; }
+.ck-btn.active { background: #00694B; color: #fff; }
+.ck-toolbar > .ck-btn { border: 1px solid #cfdcd6; background: #fff; }
+.ck-toolbar > .ck-btn.active { background: #00694B; color: #fff; border-color: #00694B; }
+.ck-stage { position: relative; width: 100%; overflow-x: auto; background: #fff; }
+.ck-svg { display: block; min-width: 680px; width: 100%; height: auto; }
+.ck-hud { position: absolute; z-index: 20; width: 256px; background: rgba(20, 42, 34, 0.95); color: #f2f7f5; padding: 9px 11px; font-size: 11px; line-height: 1.55; pointer-events: none; box-shadow: 0 8px 24px rgba(0, 0, 0, .24); border-left: 3px solid #00a878; }
+.ck-hud-date { font-weight: 800; font-size: 12px; color: #8be0c1; margin-bottom: 4px; border-bottom: 1px solid rgba(255,255,255,.15); padding-bottom: 3px; }
+.ck-hud-row b { color: #b7d2c7; font-weight: 600; }
+.ck-brush-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 6px 10px; background: #f5f9f7; border: 1px solid #e1ebe6; }
+.ck-brush-lbl { font-size: 10.5px; font-family: ui-monospace, Consolas, monospace; color: #486359; white-space: nowrap; }
+.ck-brush-sliders { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ck-brush-sliders input[type=range] { width: 100%; accent-color: #00694B; margin: 0; }
+.ck-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 7px; font-size: 10.5px; color: #5b7269; align-items: center; }
+.ck-legend i { font-style: normal; color: #00694B; font-weight: 700; margin-right: 2px; }
+
+/* ===== 检验 Sparkline 矩阵 ===== */
+.ck-lab-grp { margin-bottom: 10px; }
+.ck-lab-grp:last-child { margin-bottom: 0; }
+.ck-lab-grp-h { font-size: 11px; font-weight: 700; color: #46655a; letter-spacing: .04em; margin: 4px 0 6px; text-transform: uppercase; }
+.ck-spark-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 8px; }
+.ck-spark-card { border: 1px solid #dfe8e4; background: #fafdfb; padding: 7px 9px; display: flex; flex-direction: column; gap: 3px; }
+.ck-spark-card.is-abn { border-color: #e4b5b0; background: #fff7f6; }
+.ck-spark-top { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: #365247; }
+.ck-spark-val { font-size: 14px; color: #163329; line-height: 1.2; }
+.ck-spark-val span { font-size: 10px; color: #6e837b; }
+.ck-spark-meta { font-size: 9.5px; color: #7e928a; }
+.ck-g-badge { font-size: 9.5px; font-weight: 800; padding: 1px 5px; }
+.ck-g-badge.g1 { background: #fff3d1; color: #8a6414; }
+.ck-g-badge.g2 { background: #ffe0b5; color: #8a4d0d; }
+.ck-g-badge.g3 { background: #f8c6bf; color: #8f2a1d; }
+.ck-g-badge.g4 { background: #a8443c; color: #fff; }
+
+/* ===== AE CTCAE 热图矩阵 ===== */
+.hm-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.hm-table th, .hm-table td { border: 1px solid #e3ece8; padding: 5px 6px; text-align: center; }
+.hm-table th { background: #f4f8f6; color: #476359; font-size: 10px; font-weight: 700; }
+.hm-term { text-align: left !important; font-weight: 700; color: #223f35; white-space: nowrap; background: #fafdfb; }
+.hm-cell { font-weight: 700; min-width: 44px; }
+.hm-na { background: #f9fbfa; color: #b5c3bd; font-weight: 400; }
+.hm-g0 { background: #edf7f2; color: #3d755c; }
+.hm-g1 { background: #fff5d6; color: #8a6414; }
+.hm-g2 { background: #ffe0b2; color: #9c4a0d; }
+.hm-g3 { background: #f5bfb8; color: #8f2318; }
+.hm-g4 { background: #a8443c; color: #fff; }
+.hm-g5 { background: #2c1e1e; color: #fff; }
+.hm-cell sup { font-size: 8.5px; margin-left: 2px; padding: 0 2px; background: rgba(0,0,0,.12); }
+
+/* ===== 病理针数 / 转移负荷 / 分子 OncoPrint ===== */
+.ck-core-bar { display: flex; flex-direction: column; gap: 5px; margin-bottom: 8px; }
+.ck-core-dots { display: flex; flex-wrap: wrap; gap: 3px; }
+.ck-core { width: 12px; height: 12px; display: inline-block; border: 1px solid #c9d8d2; }
+.ck-core.pos { background: #A8443C; border-color: #8f2d26; }
+.ck-core.neg { background: #e8f2ee; }
+.ck-hist-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.ck-hist-pill { font-size: 10.5px; padding: 2px 7px; border: 1px solid #dce6e2; color: #7e928a; background: #f7faf9; }
+.ck-hist-pill.on { background: #fdf0ee; border-color: #e4b5b0; color: #9a2f27; font-weight: 700; }
+.ck-zones { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-bottom: 8px; }
+.ck-zone { border: 1px solid #dce6e2; padding: 6px 8px; background: #f7faf9; display: flex; justify-content: space-between; align-items: center; font-size: 11px; }
+.ck-zone b { color: #476359; }
+.ck-zone span { color: #8fa39b; font-size: 10px; }
+.ck-zone.active.warn { background: #fff6e0; border-color: #e5c373; }
+.ck-zone.active.warn span { color: #8a6414; font-weight: 700; }
+.ck-zone.active.danger { background: #fdeee9; border-color: #e4b5b0; }
+.ck-zone.active.danger span { color: #a8443c; font-weight: 700; }
+.ck-burden-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.ck-burden-chip { font-size: 11px; font-weight: 700; padding: 3px 8px; border: 1px solid #d5e2dc; background: #f5f9f7; color: #365247; }
+.ck-burden-chip.danger { background: #fdeee9; border-color: #e4b5b0; color: #a8443c; }
+.ck-burden-chip.ok { background: #e8f6ef; border-color: #b7dfcb; color: #00694B; }
+.ck-onco { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; }
+.ck-onco-cell { border: 1px solid #dce6e2; padding: 7px 8px; display: flex; flex-direction: column; gap: 2px; background: #f8fbfa; }
+.ck-onco-cell b { font-size: 11px; color: #244036; }
+.ck-onco-cell span { font-size: 10.5px; color: #7a8e86; }
+.ck-onco-cell.st-pos { border-left: 4px solid #00694B; background: #eaf7f1; }
+.ck-onco-cell.st-pos span { color: #00694B; font-weight: 700; }
+.ck-onco-cell.st-loss { border-left: 4px solid #A8443C; background: #fdf0ee; }
+.ck-onco-cell.st-loss span { color: #A8443C; font-weight: 700; }
+.ck-onco-cell.st-neg { border-left: 4px solid #8fa89e; }
+
+/* ===== MDT 会诊一页纸 ===== */
+.mdt-mask { position: fixed; inset: 0; z-index: 4000; background: rgba(12, 28, 22, .62); display: flex; justify-content: center; align-items: flex-start; padding: 20px; overflow-y: auto; }
+.mdt-sheet { width: min(1140px, 100%); background: #fff; border: 2px solid #00694B; padding: 18px 22px; box-shadow: 0 28px 80px rgba(0, 0, 0, .35); }
+.mdt-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; border-bottom: 2px solid #00694B; padding-bottom: 10px; margin-bottom: 12px; }
+.mdt-kicker { font-size: 10.5px; font-weight: 800; letter-spacing: .12em; color: #00694B; }
+.mdt-top h2 { margin: 2px 0 0; font-size: 20px; color: #163329; }
+.mdt-top h2 span { font-size: 12.5px; font-weight: 500; color: #567066; margin-left: 8px; }
+.mdt-actions { display: flex; gap: 6px; }
+.mdt-kpi-strip { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 12px; }
+.mdt-kpi-strip > div { background: #f4f9f7; border: 1px solid #d7e5df; padding: 7px 10px; display: flex; flex-direction: column; gap: 2px; }
+.mdt-kpi-strip b { font-size: 10px; color: #678077; }
+.mdt-kpi-strip span { font-size: 13px; font-weight: 800; color: #17372c; }
+.mdt-kpi-strip span.tone-red { color: #A8443C; }
+.mdt-kpi-strip span.tone-yellow { color: #8A6414; }
+.mdt-cockpit { border: 1px solid #dce6e2; margin-bottom: 12px; }
+.mdt-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.mdt-box { border: 1px solid #dce6e2; padding: 10px 12px; background: #fafdfb; }
+.mdt-box h4 { margin: 0 0 6px; font-size: 12px; color: #00694B; }
+.mdt-item { font-size: 11.5px; color: #2d473d; padding: 4px 0; border-bottom: 1px dashed #e1ebe6; }
+.mdt-item:last-child { border-bottom: 0; }
+.mdt-notes { width: 100%; border: 1px solid #cbd9d3; padding: 6px 8px; font-size: 12px; font-family: inherit; resize: vertical; background: #fff; }
+@media print {
+  .mdt-mask { position: static; background: #fff; padding: 0; }
+  .mdt-sheet { border: 0; box-shadow: none; width: 100%; padding: 0; }
+  .no-print { display: none !important; }
+}
+
+/* ===== 患者列表高密度表格模式 + 迷你 PSA 火花线 + 批量分配栏 ===== */
+.cohort-mode-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 8px; }
+.cohort-batch-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 7px 10px; background: #eef7f3; border: 1px solid #b9dbcc; margin-bottom: 8px; font-size: 12px; }
+.dense-table-wrap { overflow-x: auto; border: 1px solid #d7e4df; background: #fff; }
+.dense-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.dense-table th, .dense-table td { padding: 7px 9px; border-bottom: 1px solid #ebf1ee; text-align: left; white-space: nowrap; }
+.dense-table th { background: #f3f8f6; color: #3c584e; font-size: 11px; font-weight: 700; cursor: pointer; user-select: none; }
+.dense-table th:hover { background: #e7f2ed; }
+.dense-table tbody tr { cursor: pointer; }
+.dense-table tbody tr:hover { background: #f5fbf8; }
+.mini-psa-spark { display: inline-block; vertical-align: middle; }
+.mini-spark-single { font-size: 11px; font-weight: 700; color: #365247; }
+
+/* ===== M4 科研分析工作台 (Research Lab) ===== */
+.rl-builder { background: #fff; border: 1px solid #d5e2dc; padding: 14px 16px; margin-bottom: 12px; }
+.rl-filter-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin-top: 8px; }
+.rl-field { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: #476359; }
+.rl-field input, .rl-field select { padding: 5px 7px; border: 1px solid #cedcd6; font-size: 12px; background: #fff; }
+.rl-consort { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; background: #f3f9f6; border: 1px solid #cfe3da; margin: 10px 0 0; font-size: 12px; }
+.rl-consort-step { background: #fff; border: 1px solid #c6dcd2; padding: 4px 10px; font-weight: 700; color: #00694B; }
+.rl-subtabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.rl-nav-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; margin-bottom: 12px; background: #f6faf8; border: 1px solid #d5e2dc; padding: 10px 12px; }
+.rl-nav-grp { display: flex; flex-direction: column; gap: 5px; }
+.rl-nav-grp-t { font-size: 10.5px; font-weight: 800; color: #00694B; letter-spacing: .04em; }
+.rl-subtab { border: 1px solid #d2e0da; background: #fff; color: #375348; font-size: 11.5px; font-weight: 700; padding: 5px 10px; cursor: pointer; font-family: inherit; transition: background .12s, color .12s; }
+.rl-subtab:hover { background: #e8f3ee; }
+.rl-subtab.active { background: #00694B; color: #fff; border-color: #00694B; }
+.rl-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.rl-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: start; }
+.rl-mini-card { border: 1px solid #d9e6e0; background: #fafdfb; padding: 10px 12px; }
+.rl-mini-card h4 { margin: 0 0 8px; font-size: 11.5px; color: #111111; font-weight: 800; }
+.rl-pub-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; background: #FFFFFF; border: 1px solid #d5e2dc; padding: 8px 12px; margin-bottom: 10px; }
+.rl-pub-lbl { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 11.5px; color: #163329; }
+.rl-pub-lbl span { font-size: 10.5px; color: #5b7269; }
+.rl-pub-btns { display: flex; gap: 5px; flex-wrap: wrap; }
+.rl-pub-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #d2e0da; background: #fafdfb; color: #222; font-size: 11px; font-weight: 700; padding: 4px 9px; cursor: pointer; font-family: inherit; }
+.rl-pub-btn:hover { background: #edf5f1; }
+.rl-pub-btn.active { border-color: #111111; background: #111111; color: #FFFFFF; }
+.rl-pub-dots { display: inline-flex; gap: 2px; }
+.rl-pub-dots i { display: inline-block; width: 7px; height: 7px; border-radius: 1px; }
+.rl-exp-group { display: inline-flex; gap: 5px; margin-left: auto; flex-wrap: wrap; }
+@media (max-width: 1080px) {
+  .rl-grid-2, .rl-grid-3 { grid-template-columns: 1fr; }
+}
+.rl-panel { background: #fff; border: 1px solid #d5e2dc; padding: 14px 16px; margin-bottom: 12px; }
+.rl-ctrl-bar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid #e7efec; }
+.rl-ctrl-bar label { font-size: 11.5px; color: #476359; display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+.rl-ctrl-bar select { padding: 4px 8px; border: 1px solid #cedcd6; font-size: 12px; }
+.rl-stat-badges { display: flex; gap: 10px; flex-wrap: wrap; margin: 8px 0 12px; }
+.rl-stat-badge { background: #f4f9f7; border: 1px solid #d5e4de; padding: 6px 11px; font-size: 12px; color: #203e34; }
+.rl-stat-badge b { color: #00694B; margin-left: 4px; }
+.rl-t1-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.rl-t1-table th { border-top: 2px solid #163329; border-bottom: 1px solid #163329; padding: 7px 8px; text-align: left; background: #f7fbf9; font-weight: 700; }
+.rl-t1-table td { padding: 6px 8px; border-bottom: 1px solid #eef3f1; }
+.rl-t1-table tr.t1-grp td { font-weight: 700; background: #fafdfb; color: #00694B; }
+.rl-t1-table tr:last-child td { border-bottom: 2px solid #163329; }
+@media (max-width: 860px) {
+  .mdt-kpi-strip { grid-template-columns: repeat(2, 1fr); }
+  .mdt-grid2 { grid-template-columns: 1fr; }
+}

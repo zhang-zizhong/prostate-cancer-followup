@@ -11,6 +11,9 @@
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
+import zlib from 'zlib';
+import { Worker } from 'worker_threads';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import multer from 'multer';
@@ -24,9 +27,23 @@ import { getCatalog, catalogSummary, optionById, templateByCode, toxicityByCode 
 import {
   validateEpisodeInput, validateVisitInput, validateRowInput, validateAdverseEventInput,
   validateSurgeryInput, validateChemoCycleInput, validateComorbidityInput, validateDiseaseStateInput,
-  computeMyelosuppressionGrade, nextVisitNo, missedVisitEstimate,
+  computeMyelosuppressionGrade, computeOrganToxicityGrades, computeCharlsonIndex,
+  computeBmi, computeBsaMosteller, nextVisitNo, missedVisitEstimate,
   VISIT_TYPES, ROW_TYPES, RESPONSES, RESPONSE_BASES
 } from './lib/visit-rules.mjs';
+import {
+  ensureDerivedIndexSchema, upsertDerivedPatient, rebuildDerivedIndex,
+  queryIndexedPatients, buildServerOverview, applyMultiFilters
+} from './lib/derived-index.mjs';
+import {
+  computeKaplanMeier, computeWaterfall, computeSwimmer, computeSankey, computeTable1
+} from './lib/research-analytics.mjs';
+import {
+  computeCoxAnalysis, computeCompetingRisks, computePredictiveModel,
+  computeBiomarkerAnalysis, computeTrajectory, computeOmicsLandscape,
+  computePathImaging, computeToxicityLandscape, computeClusterAndComorbidity,
+  computeTrendsAndQuality
+} from './lib/bioinfo-analytics.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
@@ -58,7 +75,16 @@ fs.mkdirSync(uploadDir, { recursive: true });
 
 const db = new Database(dbFile);
 db.pragma('journal_mode = WAL');
+db.pragma('busy_timeout = 15000');
+db.pragma('synchronous = NORMAL');
 db.pragma('foreign_keys = ON');
+/* M2 高并发与万例级 SQLite 调优：64MB 页缓存 + 256MB 内存映射 + 内存临时表 */
+try {
+  db.pragma('cache_size = -64000');
+  db.pragma('mmap_size = 268435456');
+  db.pragma('temp_store = MEMORY');
+  db.pragma('wal_autocheckpoint = 1000');
+} catch {}
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS users (
@@ -1759,6 +1785,25 @@ if (!db.prepare("SELECT 1 FROM meta WHERE key='id_counter'").get()) {
   const n = db.prepare('SELECT COUNT(*) AS n FROM patients').get().n;
   db.prepare("INSERT INTO meta(key,value) VALUES('id_counter',?)").run(String(n + 1));
 }
+/* 批次1 安全与审计字段迁移（幂等） */
+function ensureColumn(table, col, defSql) {
+  const cols = db.prepare('PRAGMA table_info(' + table + ')').all().map(c => c.name);
+  if (!cols.includes(col)) db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + col + ' ' + defSql);
+}
+ensureColumn('users', 'token_version', 'INTEGER DEFAULT 1');
+ensureColumn('audit_log', 'ip', "TEXT DEFAULT ''");
+ensureColumn('audit_log', 'target_table', "TEXT DEFAULT ''");
+ensureColumn('audit_log', 'target_id', "TEXT DEFAULT ''");
+ensureColumn('audit_log', 'before_json', "TEXT DEFAULT ''");
+ensureColumn('audit_log', 'after_json', "TEXT DEFAULT ''");
+ensureColumn('patients', 'deleted_at', 'TEXT DEFAULT NULL');
+ensureColumn('patients', 'version', 'INTEGER DEFAULT 1');
+/* 批次4 高阶前列腺癌科研字段（穿刺单针最大占比/途径/融合靶向、死因受控编码） */
+ensureColumn('pathology_reports', 'max_core_pct', 'REAL DEFAULT NULL');
+ensureColumn('pathology_reports', 'max_tumor_length_mm', 'REAL DEFAULT NULL');
+ensureColumn('pathology_reports', 'biopsy_route', "TEXT DEFAULT ''");
+ensureColumn('pathology_reports', 'targeted_fusion', 'INTEGER DEFAULT NULL');
+ensureColumn('patient_outcomes', 'death_cause_code', "TEXT DEFAULT ''");
 
 /* ================= Express 配置 ================= */
 const app = express();
@@ -1769,11 +1814,15 @@ const app = express();
 app.set('trust proxy', 1);
 
 /* 基础安全响应头（零依赖实现，等效于 helmet 默认集合）。
-   注：未启用 CSP —— 前端为单文件 index.html 且含内联脚本，
-   默认 CSP 会直接拦掉页面功能，需单独梳理白名单后再开。 */
+   注：未启用脚本/样式类 CSP —— 前端为单文件 index.html 且含内联脚本，
+   默认 CSP 会直接拦掉页面功能，需单独梳理白名单后再开；
+   这里只下发 frame-ancestors，用于限制页面被谁嵌入，不影响内联脚本。
+   X-Frame-Options 取 SAMEORIGIN：诊疗路径总览页需要同源 iframe 嵌入
+   /pathways/chart-*.html（v2.1 起由单文件拆为四图），DENY 会让四图全部空白。 */
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-XSS-Protection', '0');
   res.setHeader('X-DNS-Prefetch-Control', 'off');
@@ -1790,7 +1839,73 @@ app.use((req, res, next) => {
 app.disable('x-powered-by');
 
 app.use(express.json({ limit: '50mb' }));
-app.use(express.static(path.join(__dirname, 'public')));
+
+/* M2 零依赖 HTTP Gzip 压缩中间件：JSON/文本/静态脚本体积直降 80%+，提升多人并发响应速度 */
+app.use((req, res, next) => {
+  const ae = String(req.headers['accept-encoding'] || '');
+  if (!/\bgzip\b/i.test(ae)) return next();
+  const origJson = res.json.bind(res);
+  res.json = data => {
+    const str = JSON.stringify(data);
+    if (str.length < 1024) {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      return res.send(str);
+    }
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader('Vary', 'Accept-Encoding');
+    return res.send(zlib.gzipSync(Buffer.from(str, 'utf8'), { level: 6 }));
+  };
+  next();
+});
+
+/* M2 物化派生索引自动增量同步与总览内存缓存失效钩子 */
+let overviewCacheVersion = 1;
+const overviewCache = new Map();
+function invalidateOverviewCache() {
+  overviewCacheVersion++;
+  if (overviewCache.size > 64) overviewCache.clear();
+}
+function syncDerivedIds(ids) {
+  try {
+    for (const id of ids) {
+      if (id) upsertDerivedPatient(db, id, buildPatient, buildResearchMaps);
+    }
+    invalidateOverviewCache();
+  } catch (e) {
+    console.error('⚠ 派生索引增量同步失败：', e.message);
+  }
+}
+app.use((req, res, next) => {
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next();
+  const origJson = res.json.bind(res);
+  res.json = body => {
+    if (res.statusCode < 400) {
+      try {
+        const p = req.path || '';
+        if (p === '/api/patients/import-csv' || p === '/api/backup/import' || p.includes('/adopt')) {
+          rebuildDerivedIndex(db, buildPatient, buildResearchMaps, { force: true });
+          invalidateOverviewCache();
+        } else if (p === '/api/patients/batch-owner' && Array.isArray(req.body && req.body.ids)) {
+          syncDerivedIds(req.body.ids);
+        } else if (p === '/api/patients' && req.method === 'POST' && body && body.id) {
+          syncDerivedIds([body.id]);
+        } else {
+          const m = p.match(/^\/api\/patients\/([^/]+)/);
+          if (m && m[1] && !['import-csv', 'batch-owner', 'paged'].includes(m[1])) {
+            syncDerivedIds([decodeURIComponent(m[1])]);
+          }
+        }
+      } catch (e) {
+        console.error('⚠ 写后派生同步异常：', e.message);
+      }
+    }
+    return origJson(body);
+  };
+  next();
+});
+
+app.use(express.static(path.join(__dirname, 'public'), { etag: true, maxAge: process.env.NODE_ENV === 'production' ? '5m' : 0 }));
 
 /* ================= 工具函数 ================= */
 /* 日期规范化：只接受 YYYY-MM-DD 且为真实存在的日历日期。
@@ -1948,9 +2063,21 @@ function displayAge(p) {
   return p.age;
 }
 
-function logAudit(username, action, detail) {
-  db.prepare('INSERT INTO audit_log(ts,username,action,detail) VALUES(?,?,?,?)')
-    .run(new Date().toISOString(), username || 'anonymous', action, detail || '');
+function logAudit(username, action, detail, meta) {
+  const m = meta || {};
+  const toStr = v => v == null ? '' : (typeof v === 'string' ? v : JSON.stringify(v));
+  db.prepare('INSERT INTO audit_log(ts,username,action,detail,ip,target_table,target_id,before_json,after_json) VALUES(?,?,?,?,?,?,?,?,?)')
+    .run(
+      new Date().toISOString(),
+      username || 'anonymous',
+      action,
+      detail || '',
+      m.ip || '',
+      m.targetTable || '',
+      m.targetId == null ? '' : String(m.targetId),
+      toStr(m.before),
+      toStr(m.after)
+    );
 }
 
 /* ================= P2-15 统一文件索引 ================= */
@@ -2012,7 +2139,13 @@ function auth(adminOnly) {
     const token = h.startsWith('Bearer ') ? h.slice(7) : null;
     if (!token) return res.status(401).json({ error: '未登录' });
     try {
-      req.user = jwt.verify(token, JWT_SECRET);
+      const decoded = jwt.verify(token, JWT_SECRET);
+      const u = db.prepare('SELECT username,display_name,role,token_version FROM users WHERE username=?').get(decoded.username);
+      if (!u) return res.status(401).json({ error: '账号已失效，请重新登录' });
+      const curTv = Number(u.token_version || 1);
+      const tokTv = Number(decoded.tv || 1);
+      if (curTv !== tokTv) return res.status(401).json({ error: '密码已变更，请重新登录' });
+      req.user = { username: u.username, display: u.display_name, role: u.role, tv: curTv };
       if (adminOnly && req.user.role !== 'admin') {
         return res.status(403).json({ error: '需要管理员权限' });
       }
@@ -2405,8 +2538,10 @@ function buildPatient(p, opts) {
   });
 
   return {
-    id: p.id, name: p.name, age: displayAge(p), birth: p.birth_date || null,
-    createdAt: p.created_at || null,
+    id: p.id, name: p.name, age: displayAge(p),
+    ageAtDiag: (p.birth_date && p.diag_date) ? ageFromBirth(p.birth_date, p.diag_date) : p.age,
+    birth: p.birth_date || null,
+    createdAt: p.created_at || null, version: Number(p.version || 1),
     surgDate: p.surg_date || null,
     date: p.diag_date, gleason: p.gleason || '',
     gleasonSource: p.gleason_source || '',
@@ -2465,7 +2600,7 @@ function buildPatient(p, opts) {
     owner: p.created_by || null
   };
 }
-const getP = id => db.prepare('SELECT * FROM patients WHERE id=?').get(id);
+const getP = id => db.prepare('SELECT * FROM patients WHERE id=? AND deleted_at IS NULL').get(id);
 
 /* ================= v13：治疗段 / 就诊 / 毒性 的对象映射 ================= */
 function maskAdmissionNo(v) {
@@ -2644,11 +2779,20 @@ function buildWorkspace(p) {
   const grade2plus = aes.filter(a => a.grade != null && a.grade >= 2 && a.recoveryStatus !== 'recovered');
   const latestRowByEpisode = {};
   rows.forEach(r => { if (r.visitDate) latestRowByEpisode[r.episodeId] = r; });
+  const cciAuto = computeCharlsonIndex(comorbidities, displayAge(p));
+  const latestLabByCode = {};
+  db.prepare('SELECT item_code, value, rec_date FROM lab_values WHERE patient_id=? ORDER BY rec_date, id').all(p.id)
+    .forEach(r => { if (r.value != null) latestLabByCode[String(r.item_code || '').toUpperCase()] = r.value; });
+  const organToxicity = computeOrganToxicityGrades(latestLabByCode);
+  const myeloAuto = computeMyelosuppressionGrade(latestLabByCode);
   return {
     episodes, activeEpisodes, visits, visitCount,
     rows, items, adverseEvents: aes, grade2plus,
     comorbidities, diseaseStates, surgeryRecords, chemoCycles, administrations,
     latestRowByEpisode,
+    charlsonAuto: cciAuto,
+    organToxicity,
+    myelosuppressionAuto: myeloAuto,
     catalogVersion: catalogSummary().version,
     summary: catalogSummary()
   };
@@ -3266,6 +3410,7 @@ function requireSurgeryEvent(p, treatment) {
    注意：psa_records.created_by 与 reports.uploaded_by 记录的是「谁执行的这次操作」，
    属审计语义，改派患者归属时不随之变更。 */
 const isAdmin = u => !!(u && u.role === 'admin');
+const isResearcher = u => !!(u && u.role === 'researcher');
 
 function canAccess(user, p) {
   if (!p) return false;
@@ -3273,9 +3418,38 @@ function canAccess(user, p) {
   return p.created_by === user.username;
 }
 
+/* 科研统计员只读脱敏清洗：允许浏览详情与导出完整结构化科研包，
+   但屏蔽姓名、出生日期、住院号、归属/主刀/接诊医生姓名与原始报告文件链接。 */
+function maskPatientForResearcher(obj) {
+  if (!obj) return obj;
+  obj.name = '***';
+  obj.birth = null;
+  obj.admissionNo = '';
+  obj.admissionNoMasked = '';
+  obj.birthplace = '';
+  obj.owner = '';
+  if (Array.isArray(obj.reports)) obj.reports = [];
+  if (Array.isArray(obj.events)) obj.events.forEach(e => { if (e) e.images = []; });
+  if (obj.workspace) maskWorkspaceForResearcher(obj.workspace);
+  return obj;
+}
+function maskWorkspaceForResearcher(w) {
+  if (!w) return w;
+  (w.visits || []).forEach(v => { if (v) { v.physician = ''; v.mdtParticipants = ''; } });
+  (w.surgeryRecords || []).forEach(s => { if (s) s.surgeon = ''; });
+  return w;
+}
+
 /* 校验不通过时返回 false 并已写好响应，调用方应立即 return */
 function requireOwn(req, res, p) {
   if (canAccess(req.user, p)) return true;
+  logAudit(req.user.username, 'ACCESS_DENIED', '尝试访问非本人登记的患者 ' + p.id);
+  res.status(403).json({ error: '无权访问该患者（非本人登记）' });
+  return false;
+}
+/* 只读接口权限校验：在 requireOwn 基础上放行 researcher（需配合 maskPatientForResearcher 脱敏） */
+function requireReadAccess(req, res, p) {
+  if (canAccess(req.user, p) || isResearcher(req.user)) return true;
   logAudit(req.user.username, 'ACCESS_DENIED', '尝试访问非本人登记的患者 ' + p.id);
   res.status(403).json({ error: '无权访问该患者（非本人登记）' });
   return false;
@@ -3288,59 +3462,63 @@ function nextPatientId() {
   return 'PC-' + String(n).padStart(3, '0');
 }
 
-/* 登录限流：15分钟内最多10次失败尝试 */
+/* 登录限流：账号维度 15 分钟 10 次；院内 NAT 共享出口 IP 放宽至 100 次，避免一人输错锁死全科 */
 const attempts = new Map();
 const RATE_WINDOW_MS = 15 * 60 * 1000;
 const RATE_MAX = 10;
+const IP_RATE_MAX = Number(process.env.LOGIN_IP_RATE_MAX || 100);
 
-/* 提取真实客户端 IP：优先取 X-Forwarded-For 的第一个地址（需配合 app.set('trust proxy', 1)）。
-   若反代未正确传递该头，会退化为 req.ip，此时所有请求共用一个桶——
-   上线后请用验收清单第 7 项（跨网络测试限流）确认此项生效。 */
 function clientIp(req) {
-  const xff = req.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.length > 0) {
-    const first = xff.split(',')[0].trim();
-    if (first) return first;
-  }
-  return req.ip || 'unknown';
+  return req.ip || req.socket?.remoteAddress || 'unknown';
 }
 
-function rateLimit(ip) {
+function validatePasswordStrength(pw) {
+  if (typeof pw !== 'string' || pw.length < 10) return '密码至少需要 10 位';
+  if (KNOWN_WEAK_SECRETS.includes(pw.toLowerCase())) return '密码过于常见，请更换更复杂的密码';
+  const classes = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter(re => re.test(pw)).length;
+  if (classes < 2) return '密码需包含至少两种字符类型（字母、数字或符号）';
+  return null;
+}
+
+function rateLimit(key, max = RATE_MAX) {
   const now = Date.now();
-  // 惰性清理：条目过多时清除已过期记录，避免 Map 只增不减导致内存泄漏
   if (attempts.size > 5000) {
     for (const [k, v] of attempts) {
       if (now - v.first > RATE_WINDOW_MS) attempts.delete(k);
     }
   }
-  let rec = attempts.get(ip);
+  let rec = attempts.get(key);
   if (!rec || now - rec.first > RATE_WINDOW_MS) rec = { count: 0, first: now };
   rec.count++;
-  attempts.set(ip, rec);
-  return rec.count <= RATE_MAX;
+  attempts.set(key, rec);
+  return rec.count <= max;
 }
 
 /* ================= 认证接口 ================= */
 app.post('/api/auth/login', (req, res) => {
   const ip = clientIp(req);
-  if (!rateLimit(ip)) {
+  const { username, password } = req.body || {};
+  const uname = (username || '').trim();
+  const userBucket = uname ? ('user:' + uname.toLowerCase()) : '';
+  if (!rateLimit('ip:' + ip, IP_RATE_MAX) || (userBucket && !rateLimit(userBucket, RATE_MAX))) {
     return res.status(429).json({ error: '尝试次数过多，请15分钟后再试' });
   }
-  const { username, password } = req.body || {};
-  const u = db.prepare('SELECT * FROM users WHERE username=?').get((username || '').trim());
+  const u = db.prepare('SELECT * FROM users WHERE username=?').get(uname);
   if (!u || !bcrypt.compareSync(password || '', u.pass_hash)) {
-    logAudit(username, 'LOGIN_FAILED', '用户名或密码错误');
+    logAudit(uname, 'LOGIN_FAILED', '用户名或密码错误', { ip });
     return res.status(401).json({ error: '用户名或密码错误' });
   }
   db.prepare('UPDATE users SET last_login=? WHERE username=?')
     .run(new Date().toISOString(), u.username);
-  attempts.delete(ip);
+  attempts.delete('ip:' + ip);
+  if (userBucket) attempts.delete(userBucket);
 
+  const tv = Number(u.token_version || 1);
   const token = jwt.sign(
-    { username: u.username, display: u.display_name, role: u.role },
+    { username: u.username, display: u.display_name, role: u.role, tv },
     JWT_SECRET, { expiresIn: JWT_EXPIRES }
   );
-  logAudit(u.username, 'LOGIN_SUCCESS', '');
+  logAudit(u.username, 'LOGIN_SUCCESS', '', { ip });
   res.json({ token, user: { username: u.username, display: u.display_name, role: u.role } });
 });
 
@@ -3348,38 +3526,345 @@ app.get('/api/auth/me', auth(), (req, res) => res.json({ user: req.user }));
 
 app.post('/api/auth/change-password', auth(), (req, res) => {
   const { oldPassword, newPassword } = req.body || {};
-  if (!newPassword || newPassword.length < 6) {
-    return res.status(400).json({ error: '新密码至少6位' });
-  }
+  const pwErr = validatePasswordStrength(newPassword);
+  if (pwErr) return res.status(400).json({ error: pwErr });
   const u = db.prepare('SELECT * FROM users WHERE username=?').get(req.user.username);
   if (!bcrypt.compareSync(oldPassword || '', u.pass_hash)) {
     return res.status(400).json({ error: '原密码不正确' });
   }
-  db.prepare('UPDATE users SET pass_hash=? WHERE username=?')
+  db.prepare('UPDATE users SET pass_hash=?, token_version=COALESCE(token_version,1)+1 WHERE username=?')
     .run(bcrypt.hashSync(newPassword, 10), u.username);
-  logAudit(u.username, 'CHANGE_PASSWORD', '');
+  logAudit(u.username, 'CHANGE_PASSWORD', '', { ip: clientIp(req), targetTable: 'users', targetId: u.username });
   res.json({ ok: true });
 });
 
 /* ================= 患者接口 ================= */
+/* 后端聚合总览统计（适配万例规模，物化派生索引 + 版本号内存缓存 <5ms） */
+app.get('/api/overview', auth(), (req, res) => {
+  const scopeAll = isAdmin(req.user) || req.user.role === 'researcher';
+  const where = scopeAll ? 'deleted_at IS NULL' : 'deleted_at IS NULL AND created_by=?';
+  const args = scopeAll ? [] : [req.user.username];
+  const total = db.prepare('SELECT COUNT(*) AS n FROM patients WHERE ' + where).get(...args).n;
+  const trashed = db.prepare('SELECT COUNT(*) AS n FROM patients WHERE ' + (scopeAll ? 'deleted_at IS NOT NULL' : 'deleted_at IS NOT NULL AND created_by=?')).get(...args).n;
+  const byFollowup = db.prepare("SELECT COALESCE(followup_status, '在访') AS k, COUNT(*) AS n FROM patients WHERE " + where + ' GROUP BY k').all(...args);
+  const withSurgery = db.prepare('SELECT COUNT(DISTINCT id) AS n FROM patients WHERE ' + where + " AND (surg_date IS NOT NULL AND surg_date != '')").get(...args).n;
+  const withGenomics = db.prepare('SELECT COUNT(DISTINCT g.patient_id) AS n FROM genomic_tests g JOIN patients p ON p.id=g.patient_id WHERE ' + where.replace(/deleted_at/g, 'p.deleted_at').replace(/created_by/g, 'p.created_by')).get(...args).n;
+  if (String(req.query.full || '') === '1') {
+    const today = todayIso();
+    const scopeKey = (scopeAll ? 'ALL' : 'U:' + req.user.username) + '|' + today + '|v' + overviewCacheVersion;
+    let full = overviewCache.get(scopeKey);
+    if (!full) {
+      full = buildServerOverview(db, req.user, { today });
+      overviewCache.set(scopeKey, full);
+    }
+    return res.json({ total, trashed, byFollowup, withSurgery, withGenomics, full });
+  }
+  res.json({ total, trashed, byFollowup, withSurgery, withGenomics });
+});
+
+/* M2 完整队列总览（支持可选多条件筛选 JSON，用于总览页与科研工作台） */
+app.get('/api/overview/full', auth(), (req, res) => {
+  const today = todayIso();
+  const scopeAll = isAdmin(req.user) || req.user.role === 'researcher';
+  let filters = null;
+  if (req.query.filters) {
+    try { filters = JSON.parse(String(req.query.filters)); } catch { return res.status(400).json({ error: '筛选条件 JSON 格式错误' }); }
+  }
+  const cacheKey = (scopeAll ? 'ALL' : 'U:' + req.user.username) + '|' + today + '|v' + overviewCacheVersion + '|' + (req.query.filters || '');
+  let data = overviewCache.get(cacheKey);
+  if (!data) {
+    data = buildServerOverview(db, req.user, { today, filters });
+    overviewCache.set(cacheKey, data);
+  }
+  res.json(data);
+});
+
+/* M2 高并发索引分页接口（基于 patient_derived_index，万例 <15ms，含迷你 PSA 走势线与搜索/筛选/排序） */
+app.get('/api/patients/paged', auth(), (req, res) => {
+  let filters = null;
+  if (req.query.filters) {
+    try { filters = JSON.parse(String(req.query.filters)); } catch { return res.status(400).json({ error: '筛选条件 JSON 格式错误' }); }
+  }
+  const out = queryIndexedPatients(db, req.user, {
+    today: todayIso(),
+    page: req.query.page,
+    limit: req.query.limit,
+    q: req.query.q,
+    filter: req.query.filter,
+    filters,
+    sort: req.query.sort,
+    dir: req.query.dir
+  });
+  res.json(out);
+});
+
+/* M2 后台 Worker 线程非阻塞科研 ZIP 导出（不阻塞门诊并发读写，强制写审计日志） */
+const WORKER_EXPORT_PATH = new URL('./lib/export-worker.mjs', import.meta.url);
+app.post('/api/export/research-zip', auth(), (req, res, next) => {
+  const body = req.body || {};
+  const isRes = isResearcher(req.user);
+  /* 科研统计员与非管理员强制脱敏导出；管理员可按需选择 */
+  const deidentify = (isRes || !isAdmin(req.user)) ? true : (body.deidentify !== false);
+  const scopeAll = isAdmin(req.user) || isRes;
+  const conds = ['deleted_at IS NULL'];
+  const params = [];
+  if (!scopeAll) { conds.push('owner = ?'); params.push(req.user.username); }
+  if (Array.isArray(body.ids) && body.ids.length) {
+    const cleanIds = body.ids.map(x => String(x || '').trim()).filter(Boolean).slice(0, 20000);
+    conds.push('patient_id IN (' + cleanIds.map(() => '?').join(',') + ')');
+    params.push(...cleanIds);
+  }
+  if (body.filters && typeof body.filters === 'object') {
+    applyMultiFilters(conds, params, body.filters);
+  }
+  const ids = db.prepare('SELECT patient_id FROM patient_derived_index WHERE ' + conds.join(' AND ') + ' ORDER BY patient_id').all(...params).map(r => r.patient_id);
+  const today = todayIso();
+  const worker = new Worker(WORKER_EXPORT_PATH, {
+    workerData: {
+      dbFile,
+      ids,
+      deidentify,
+      exportedBy: req.user.username,
+      today
+    }
+  });
+  let settled = false;
+  worker.on('message', msg => {
+    settled = true;
+    if (!msg || !msg.ok) {
+      return res.status(500).json({ error: (msg && msg.error) || '科研导出失败' });
+    }
+    logAudit(req.user.username, 'EXPORT_RESEARCH_ZIP',
+      '导出 ' + msg.count + ' 位患者（' + msg.fileCount + ' 个文件，脱敏=' + (deidentify ? '是' : '否') + '）',
+      { ip: clientIp(req) });
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('X-Export-Count', String(msg.count));
+    res.setHeader('Content-Disposition', 'attachment; filename="prostate-cancer-research-' + today + '.zip"');
+    res.send(Buffer.from(msg.zip));
+  });
+  worker.on('error', err => {
+    if (!settled) { settled = true; next(err); }
+  });
+  worker.on('exit', code => {
+    if (!settled && code !== 0) {
+      settled = true;
+      res.status(500).json({ error: '导出工作线程异常退出 (' + code + ')' });
+    }
+  });
+});
+
+/* M4 科研分析工作台接口（服务端基于物化索引计算，支持万例队列） */
+app.post('/api/research/km', auth(), (req, res) => {
+  const b = req.body || {};
+  res.json(computeKaplanMeier(db, req.user, {
+    endpoint: b.endpoint, origin: b.origin, groupBy: b.groupBy, filters: b.filters, today: todayIso()
+  }));
+});
+app.post('/api/research/waterfall', auth(), (req, res) => {
+  const b = req.body || {};
+  res.json(computeWaterfall(db, req.user, { drug: b.drug, filters: b.filters }));
+});
+app.post('/api/research/swimmer', auth(), (req, res) => {
+  const b = req.body || {};
+  res.json(computeSwimmer(db, req.user, { limit: b.limit, filters: b.filters }));
+});
+app.post('/api/research/sankey', auth(), (req, res) => {
+  const b = req.body || {};
+  res.json(computeSankey(db, req.user, { filters: b.filters }));
+});
+app.post('/api/research/table1', auth(), (req, res) => {
+  const b = req.body || {};
+  res.json(computeTable1(db, req.user, { groupBy: b.groupBy, filters: b.filters }));
+});
+
+/* M5 大规模队列生物信息与高阶临床统计接口（1,000–10,000+ 例服务端直算） */
+app.post('/api/research/cox', auth(), (req, res) => {
+  const b = req.body || {};
+  res.json(computeCoxAnalysis(db, req.user, {
+    endpoint: b.endpoint, origin: b.origin, mode: b.mode, contrast: b.contrast, filters: b.filters, today: todayIso()
+  }));
+});
+app.post('/api/research/cif', auth(), (req, res) => {
+  const b = req.body || {};
+  res.json(computeCompetingRisks(db, req.user, {
+    primary: b.primary, groupBy: b.groupBy, filters: b.filters, today: todayIso()
+  }));
+});
+app.post('/api/research/nomogram', auth(), (req, res) => {
+  const b = req.body || {};
+  res.json(computePredictiveModel(db, req.user, {
+    target: b.target, filters: b.filters, today: todayIso()
+  }));
+});
+app.post('/api/research/biomarker', auth(), (req, res) => {
+  const b = req.body || {};
+  res.json(computeBiomarkerAnalysis(db, req.user, {
+    metric: b.metric, groupBy: b.groupBy, logScale: b.logScale, filters: b.filters, today: todayIso()
+  }));
+});
+app.post('/api/research/trajectory', auth(), (req, res) => {
+  const b = req.body || {};
+  res.json(computeTrajectory(db, req.user, {
+    biomarker: b.biomarker, alignTo: b.alignTo, groupBy: b.groupBy, filters: b.filters
+  }));
+});
+app.post('/api/research/omics', auth(), (req, res) => {
+  const b = req.body || {};
+  res.json(computeOmicsLandscape(db, req.user, { filters: b.filters }));
+});
+app.post('/api/research/path-imaging', auth(), (req, res) => {
+  const b = req.body || {};
+  res.json(computePathImaging(db, req.user, { filters: b.filters }));
+});
+app.post('/api/research/toxicity', auth(), (req, res) => {
+  const b = req.body || {};
+  res.json(computeToxicityLandscape(db, req.user, { filters: b.filters }));
+});
+app.post('/api/research/cluster', auth(), (req, res) => {
+  const b = req.body || {};
+  res.json(computeClusterAndComorbidity(db, req.user, {
+    k: b.k, endpoint: b.endpoint, filters: b.filters, today: todayIso()
+  }));
+});
+app.post('/api/research/trends', auth(), (req, res) => {
+  const b = req.body || {};
+  res.json(computeTrendsAndQuality(db, req.user, { filters: b.filters }));
+});
+
 app.get('/api/patients', auth(), (req, res) => {
-  /* admin 取全部；普通医生仅取自己登记的。
-     created_by 为空的历史数据只有 admin 能看到，需在用户管理里改派后才会分配给医生。 */
-  const rows = isAdmin(req.user)
-    ? db.prepare('SELECT * FROM patients ORDER BY id').all()
-    : db.prepare('SELECT * FROM patients WHERE created_by=? ORDER BY id').all(req.user.username);
+  /* admin 与 researcher 可见全科队列（researcher 自动脱敏）；普通医生/随访员仅看本人名下 */
+  const isRes = req.user.role === 'researcher';
+  const scopeAll = isAdmin(req.user) || isRes;
+  const conds = ['deleted_at IS NULL'];
+  const params = [];
+  if (!scopeAll) { conds.push('created_by=?'); params.push(req.user.username); }
+  const q = String(req.query.q || '').trim();
+  if (q) {
+    conds.push('(id LIKE ? OR name LIKE ? OR clinical_stage LIKE ? OR treatment LIKE ?)');
+    const like = '%' + q + '%';
+    params.push(like, like, like, like);
+  }
+  if (req.query.followupStatus) {
+    conds.push('followup_status=?');
+    params.push(String(req.query.followupStatus).trim());
+  }
+  const whereSql = ' WHERE ' + conds.join(' AND ');
+  const paged = req.query.page != null || req.query.limit != null;
+  let rows;
+  let total = null;
+  if (paged) {
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 500);
+    const page = Math.max(Number(req.query.page) || 1, 1);
+    const offset = (page - 1) * limit;
+    total = db.prepare('SELECT COUNT(*) AS n FROM patients' + whereSql).get(...params).n;
+    rows = db.prepare('SELECT * FROM patients' + whereSql + ' ORDER BY id LIMIT ? OFFSET ?').all(...params, limit, offset);
+  } else {
+    rows = db.prepare('SELECT * FROM patients' + whereSql + ' ORDER BY id').all(...params);
+  }
   const researchMap = buildResearchMaps(rows.map(p => p.id));
-  res.json(rows.map(p => buildPatient(p, { detail: false, research: researchMap.get(p.id) })));
+  const out = rows.map(p => {
+    const obj = buildPatient(p, { detail: false, research: researchMap.get(p.id) });
+    if (isRes) { obj.name = '***'; obj.birth = null; obj.admissionNo = ''; obj.owner = ''; }
+    return obj;
+  });
+  if (paged) {
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 500);
+    const page = Math.max(Number(req.query.page) || 1, 1);
+    return res.json({ items: out, total, page, limit });
+  }
+  res.json(out);
+});
+
+/* CSV 批量导入患者队列（支持按 姓名+出生日期 或 住院号 联合去重，单事务入库） */
+app.post('/api/patients/import-csv', auth(), (req, res) => {
+  if (req.user.role === 'researcher') return res.status(403).json({ error: '科研统计员仅具只读权限，禁止导入写库' });
+  const csvText = String((req.body && req.body.csv) || '').replace(/^﻿/, '');
+  if (!csvText.trim()) return res.status(400).json({ error: '请提供 CSV 内容' });
+  const lines = csvText.split(/\r?\n/).filter(l => l.trim());
+  if (lines.length < 2) return res.status(400).json({ error: 'CSV 至少需要表头与一行数据' });
+  const parseLine = line => {
+    const out = []; let cur = '', inQ = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (inQ) {
+        if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+        else if (ch === '"') inQ = false;
+        else cur += ch;
+      } else {
+        if (ch === '"') inQ = true;
+        else if (ch === ',') { out.push(cur.trim()); cur = ''; }
+        else cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  };
+  const headers = parseLine(lines[0]).map(h => h.toLowerCase());
+  const idxOf = (...keys) => { for (const k of keys) { const i = headers.indexOf(k); if (i >= 0) return i; } return -1; };
+  const iName = idxOf('name', '姓名');
+  const iBirth = idxOf('birth', 'birth_date', '出生日期');
+  const iDate = idxOf('date', 'diag_date', '诊断日期');
+  const iPsa = idxOf('psa', 'initial_psa', '初始psa');
+  const iStage = idxOf('stage', 'clinical_stage', '临床分期');
+  const iGleason = idxOf('gleason', 'gleason评分');
+  const iTreat = idxOf('treatment', '首选治疗');
+  const iAdm = idxOf('admission_no', '住院号');
+  if (iName < 0 || iBirth < 0 || iDate < 0 || iPsa < 0) {
+    return res.status(400).json({ error: 'CSV 缺少必填列（需包含 name/birth/date/psa）' });
+  }
+  const existingKeys = new Set(
+    db.prepare('SELECT name, birth_date, admission_no FROM patients WHERE deleted_at IS NULL').all()
+      .flatMap(r => [r.name + '|' + (r.birth_date || ''), r.admission_no ? ('adm:' + r.admission_no) : ''])
+      .filter(Boolean)
+  );
+  let imported = 0, skipped = 0;
+  const errors = [];
+  const insP = db.prepare(`INSERT INTO patients(id,name,age,birth_date,diag_date,gleason,stage,clinical_stage,treatment,status,followup_status,admission_no,created_at,created_by,version)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`);
+  const insPsa = db.prepare('INSERT INTO psa_records(patient_id,rec_date,value,is_initial,created_by) VALUES(?,?,?,1,?)');
+  db.transaction(() => {
+    for (let r = 1; r < lines.length; r++) {
+      const cols = parseLine(lines[r]);
+      const name = cols[iName] || '';
+      const birth = normDate(cols[iBirth]);
+      const date = normDate(cols[iDate]);
+      const psa = parsePsaValue(cols[iPsa]);
+      const adm = iAdm >= 0 ? (cols[iAdm] || '') : '';
+      if (!name || !birth || !date || psa === null) {
+        errors.push({ row: r + 1, reason: '必填字段缺失或日期/PSA 格式不合法' });
+        continue;
+      }
+      const key = name + '|' + birth;
+      if (existingKeys.has(key) || (adm && existingKeys.has('adm:' + adm))) {
+        skipped++;
+        continue;
+      }
+      const id = nextPatientId();
+      const stage = iStage >= 0 ? (cols[iStage] || '') : '';
+      const gleason = iGleason >= 0 ? (cols[iGleason] || '') : '';
+      const treat = iTreat >= 0 ? (cols[iTreat] || '') : '';
+      insP.run(id, name, ageFromBirth(birth, date), birth, date, gleason, stage, stage, treat, PENDING_STATUS, '在访', adm, new Date().toISOString(), req.user.username);
+      insPsa.run(id, date, psa, req.user.username);
+      existingKeys.add(key);
+      if (adm) existingKeys.add('adm:' + adm);
+      imported++;
+    }
+  })();
+  logAudit(req.user.username, 'IMPORT_CSV', '导入 ' + imported + ' 例，跳过重复 ' + skipped + ' 例', { ip: clientIp(req) });
+  res.json({ ok: true, imported, skipped, errors });
 });
 
 app.get('/api/patients/:id', auth(), (req, res) => {
   const p = getP(req.params.id);
   if (!p) return res.status(404).json({ error: '患者不存在' });
-  if (!requireOwn(req, res, p)) return;
-  res.json(buildPatient(p, { detail: true }));
+  if (!requireReadAccess(req, res, p)) return;
+  const obj = buildPatient(p, { detail: true });
+  if (isResearcher(req.user)) maskPatientForResearcher(obj);
+  res.json(obj);
 });
 
 app.post('/api/patients', auth(), (req, res) => {
+  if (req.user.role === 'researcher') return res.status(403).json({ error: '科研统计员仅具只读权限，禁止新建患者' });
   const b = req.body || {};
   const followupCheck = normalizeFollowupStatus(b.followupStatus);
   if (followupCheck === false) {
@@ -3555,6 +4040,29 @@ function readBaselineProfile(body, p) {
   }};
 }
 
+/* ---- 批量改派患者归属（仅管理员，必须位于 /api/patients/:id 之前避免路由冲突）---- */
+app.put('/api/patients/batch-owner', auth(true), (req, res) => {
+  const ids = Array.isArray(req.body && req.body.ids) ? req.body.ids.map(x => String(x || '').trim()).filter(Boolean) : [];
+  const target = (req.body && req.body.owner ? String(req.body.owner) : '').trim();
+  if (!ids.length) return res.status(400).json({ error: '请选择至少一位患者' });
+  if (ids.length > 1000) return res.status(400).json({ error: '单次最多批量分配 1000 位患者' });
+  if (!target) return res.status(400).json({ error: '请指定新的归属账号' });
+  const u = db.prepare('SELECT username,role FROM users WHERE username=?').get(target);
+  if (!u) return res.status(404).json({ error: '目标账号不存在' });
+  let updated = 0;
+  db.transaction(() => {
+    const stmt = db.prepare('UPDATE patients SET created_by=?, version=COALESCE(version,1)+1 WHERE id=? AND deleted_at IS NULL');
+    for (const id of ids) {
+      const r = stmt.run(target, id);
+      updated += r.changes;
+    }
+  })();
+  logAudit(req.user.username, 'BATCH_REASSIGN_PATIENT',
+    '批量分配 ' + updated + ' 位患者 → ' + target + '（' + ids.slice(0, 10).join(',') + (ids.length > 10 ? '…' : '') + '）',
+    { ip: clientIp(req) });
+  res.json({ ok: true, updated, owner: target });
+});
+
 app.put('/api/patients/:id', auth(), (req, res) => {
   const p = getP(req.params.id);
   if (!p) return res.status(404).json({ error: '患者不存在' });
@@ -3693,13 +4201,18 @@ app.put('/api/patients/:id', auth(), (req, res) => {
 
   /* 注意：不接受请求体里的 created_by，否则普通医生可把患者改派给自己或他人。
      三态字段显式传 null 时保存 null，不能回退成 0/false。 */
+  /* 乐观锁校验：若客户端传入 version 且与库中不一致，拒绝静默覆盖 */
+  if (body.version != null && Number(body.version) !== Number(p.version || 1)) {
+    return res.status(409).json({ error: '该患者档案已被其他医生修改，请刷新页面后重试', currentVersion: Number(p.version || 1) });
+  }
   db.prepare(`UPDATE patients SET name=?,age=?,birth_date=?,diag_date=?,surg_date=?,gleason=?,gleason_source=?,gleason_manual=?,stage=?,clinical_stage=?,pathologic_stage=?,pathologic_stage_source=?,pathologic_stage_manual=?,treatment=?,concomitant_meds=?,status=?,followup_status=?,
               rt_end_date=?,adt_start_date=?,last_followup_date=?,castration_status=?,
               met_count=?,met_extra_pelvis=?,visceral_met=?,oligo_type=?,
               family_history=?,family_history_detail=?,ecog=?,charlson=?,bmi=?,smoking=?,race=?,ethnicity=?,center_id=?,
               research_consent=?,research_consent_date=?,research_consent_version=?,data_sharing=?,data_sharing_scope=?,data_sharing_date=?,last_followup_mode=?,
               dre_result=?,dre_note=?,disease_category=?,
-              main_symptom=?,symptom_duration_months=?,baseline_pain_nrs=?,birthplace=?,admission_no=?
+              main_symptom=?,symptom_duration_months=?,baseline_pain_nrs=?,birthplace=?,admission_no=?,
+              version=COALESCE(version,1)+1
               WHERE id=?`)
     .run(name, age, birth, date, surgDate,
          newGleason, newGleasonSource, newGleasonManual,
@@ -3725,14 +4238,38 @@ app.put('/api/patients/:id', auth(), (req, res) => {
          bv.dreResult, bv.dreNote, diseaseCategory,
          bv.mainSymptom, bv.symptomDurationMonths, bv.baselinePainNrs, bv.birthplace, bv.admissionNo,
          p.id);
-  logAudit(req.user.username, 'UPDATE_PATIENT', p.id);
+  logAudit(req.user.username, 'UPDATE_PATIENT', p.id, { ip: clientIp(req), targetTable: 'patients', targetId: p.id, before: { stage: p.clinical_stage, gleason: p.gleason, status: p.followup_status, version: p.version || 1 }, after: { stage: clinicalStage, gleason: newGleason, status: followupStatus, version: (p.version || 1) + 1 } });
   res.json(buildPatient(getP(p.id)));
 });
 
-app.delete('/api/patients/:id', auth(), (req, res) => {
-  const p = getP(req.params.id);
-  if (!p) return res.status(404).json({ error: '患者不存在' });
+app.get('/api/patients-trash', auth(), (req, res) => {
+  const rows = isAdmin(req.user)
+    ? db.prepare('SELECT id,name,age,diag_date,clinical_stage,created_by,deleted_at FROM patients WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC').all()
+    : db.prepare('SELECT id,name,age,diag_date,clinical_stage,created_by,deleted_at FROM patients WHERE deleted_at IS NOT NULL AND created_by=? ORDER BY deleted_at DESC').all(req.user.username);
+  res.json(rows);
+});
+
+app.post('/api/patients/:id/restore', auth(), (req, res) => {
+  const p = db.prepare('SELECT * FROM patients WHERE id=? AND deleted_at IS NOT NULL').get(req.params.id);
+  if (!p) return res.status(404).json({ error: '回收站中未找到该患者' });
   if (!requireOwn(req, res, p)) return;
+  db.prepare('UPDATE patients SET deleted_at=NULL, version=COALESCE(version,1)+1 WHERE id=?').run(p.id);
+  logAudit(req.user.username, 'RESTORE_PATIENT', p.id + ' ' + p.name, { ip: clientIp(req), targetTable: 'patients', targetId: p.id });
+  res.json({ ok: true, patient: buildPatient(getP(p.id)) });
+});
+
+app.delete('/api/patients/:id', auth(), (req, res) => {
+  if (req.user.role === 'coordinator') return res.status(403).json({ error: '随访录入员仅可录入，无权删除患者' });
+  if (req.user.role === 'researcher') return res.status(403).json({ error: '科研统计员仅具只读权限，无权删除患者' });
+  const isSoft = String(req.query.soft || '') === '1';
+  const p = db.prepare('SELECT * FROM patients WHERE id=?').get(req.params.id);
+  if (!p || (isSoft && p.deleted_at)) return res.status(404).json({ error: '患者不存在' });
+  if (!requireOwn(req, res, p)) return;
+  if (isSoft) {
+    db.prepare('UPDATE patients SET deleted_at=? WHERE id=?').run(new Date().toISOString(), p.id);
+    logAudit(req.user.username, 'SOFT_DELETE_PATIENT', p.id + ' ' + p.name, { ip: clientIp(req), targetTable: 'patients', targetId: p.id });
+    return res.json({ ok: true, softDeleted: true });
+  }
   const files = db.prepare('SELECT stored_name FROM reports WHERE patient_id=?').all(p.id);
   /* 时间轴图片的文件名也要先取出来：外键级联只会删掉 timeline_images 的行，
      不会删 uploads/ 里的物理文件，不先收集就会留下一批永远无法访问的孤儿图片。 */
@@ -5603,31 +6140,116 @@ app.post('/api/patients/:id/disease-states', auth(), (req, res) => {
 app.get('/api/patients/:id/workspace', auth(), (req, res) => {
   const p = getP(req.params.id);
   if (!p) return res.status(404).json({ error: '患者不存在' });
-  if (!requireOwn(req, res, p)) return;
-  res.json(buildWorkspace(p));
+  if (!requireReadAccess(req, res, p)) return;
+  const w = buildWorkspace(p);
+  if (isResearcher(req.user)) maskWorkspaceForResearcher(w);
+  res.json(w);
 });
 
+
+/* v13 子表补齐删除接口（防止误录后无法修正） */
+[
+  ['surgery-records', 'surgery_records', 'DELETE_SURGERY'],
+  ['chemo-cycles', 'chemo_cycles', 'DELETE_CHEMO_CYCLE'],
+  ['medication-administrations', 'medication_administrations', 'DELETE_MED_ADMIN'],
+  ['comorbidities', 'comorbidities', 'DELETE_COMORBIDITY'],
+  ['disease-states', 'disease_states', 'DELETE_DISEASE_STATE']
+].forEach(([route, tbl, auditAct]) => {
+  app.delete('/api/patients/:id/' + route + '/:rid', auth(), (req, res) => {
+    const p = getP(req.params.id);
+    if (!p) return res.status(404).json({ error: '患者不存在' });
+    if (!requireOwn(req, res, p)) return;
+    const row = db.prepare('SELECT id FROM ' + tbl + ' WHERE id=? AND patient_id=?').get(req.params.rid, p.id);
+    if (!row) return res.status(404).json({ error: '记录不存在' });
+    db.prepare('DELETE FROM ' + tbl + ' WHERE id=?').run(row.id);
+    logAudit(req.user.username, auditAct, p.id + ' #' + row.id, { ip: clientIp(req), targetTable: tbl, targetId: row.id });
+    res.json({ ok: true });
+  });
+});
+
+const ALLOWED_IMAGE_MIMES = {
+  'image/jpeg': '.jpg',
+  'image/jpg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+};
+const SAFE_INLINE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
+
+function sniffRasterMagic(filePath) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(16);
+    const n = fs.readSync(fd, buf, 0, 16, 0);
+    if (n < 4) return null;
+    if (buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF) return 'image/jpeg';
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47) return 'image/png';
+    if (n >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+    return null;
+  } catch (e) {
+    return null;
+  } finally {
+    if (fd !== undefined) try { fs.closeSync(fd); } catch (e) {}
+  }
+}
+
+function validateUploadedRasterFiles(files) {
+  for (const f of (files || [])) {
+    const detected = sniffRasterMagic(f.path);
+    if (!detected) return '检测到非合法光栅图片（仅支持 JPEG / PNG / WebP）';
+    f.mimetype = detected;
+  }
+  return null;
+}
+
+function safeResolveUploadPath(storedName) {
+  if (!storedName || typeof storedName !== 'string') return null;
+  const base = path.resolve(uploadDir);
+  const fp = path.resolve(base, storedName);
+  if (fp !== base && !fp.startsWith(base + path.sep)) return null;
+  return fp;
+}
+
+function safeSendUploadFile(res, storedName, origFilename) {
+  const fp = safeResolveUploadPath(storedName);
+  if (!fp || !fs.existsSync(fp)) return res.status(404).send('File missing');
+  const ext = path.extname(fp).toLowerCase();
+  const safeName = String(origFilename || path.basename(fp)).replace(/[\r\n"\\]/g, '_');
+  if (SAFE_INLINE_EXTS.has(ext) && sniffRasterMagic(fp)) {
+    res.setHeader('Content-Disposition', 'inline; filename*=UTF-8\'\'' + encodeURIComponent(safeName));
+  } else {
+    res.setHeader('Content-Disposition', 'attachment; filename*=UTF-8\'\'' + encodeURIComponent(safeName));
+  }
+  return res.sendFile(fp);
+}
 
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, uploadDir),
   filename: (req, file, cb) => {
-    const ext = (path.extname(file.originalname) || '.jpg').toLowerCase();
-    cb(null, Date.now() + '-' + Math.random().toString(36).slice(2, 10) + ext);
+    const ext = ALLOWED_IMAGE_MIMES[String(file.mimetype || '').toLowerCase()] || '.jpg';
+    cb(null, Date.now() + '-' + crypto.randomBytes(6).toString('hex') + ext);
   }
 });
 const upload = multer({
   storage,
   limits: { fileSize: 15 * 1024 * 1024 },   // 单张 ≤15MB
   fileFilter: (req, file, cb) => {
-    if (!file.mimetype.startsWith('image/')) return cb(new Error('只能上传图片文件'));
+    const mime = String(file.mimetype || '').toLowerCase();
+    if (!ALLOWED_IMAGE_MIMES[mime]) {
+      const err = new Error('仅支持上传 JPEG / PNG / WebP 图片文件');
+      err.status = 400;
+      return cb(err);
+    }
     cb(null, true);
   }
 });
 
 app.post('/api/patients/:id/reports', auth(), upload.array('reports', 10), (req, res) => {
   const p = getP(req.params.id);
-  if (!p) return res.status(404).json({ error: '患者不存在' });
-  if (!requireOwn(req, res, p)) return;
+  if (!p) { discardUploadedFiles(req.files); return res.status(404).json({ error: '患者不存在' }); }
+  if (!requireOwn(req, res, p)) { discardUploadedFiles(req.files); return; }
+  const imgErr = validateUploadedRasterFiles(req.files);
+  if (imgErr) { discardUploadedFiles(req.files); return res.status(400).json({ error: imgErr }); }
   const today = new Date().toISOString().slice(0, 10);
   const stmt = db.prepare(`INSERT INTO reports(patient_id,filename,stored_name,upload_date,uploaded_by)
                            VALUES(?,?,?,?,?)`);
@@ -5639,7 +6261,7 @@ app.post('/api/patients/:id/reports', auth(), upload.array('reports', 10), (req,
         createdBy: req.user.username });
     });
   })();
-  logAudit(req.user.username, 'UPLOAD_REPORT', p.id + ' ×' + (req.files || []).length);
+  logAudit(req.user.username, 'UPLOAD_REPORT', p.id + ' ×' + (req.files || []).length, { ip: clientIp(req), targetTable: 'reports', targetId: p.id });
   res.json(buildPatient(getP(p.id)));
 });
 
@@ -5649,9 +6271,7 @@ app.get('/api/reports/:rid/file', auth(), (req, res) => {
   const r = db.prepare('SELECT * FROM reports WHERE id=?').get(req.params.rid);
   if (!r) return res.status(404).send('Not found');
   if (!requireOwn(req, res, getP(r.patient_id))) return;
-  const fp = path.join(uploadDir, r.stored_name);
-  if (!fs.existsSync(fp)) return res.status(404).send('File missing');
-  res.sendFile(fp);
+  return safeSendUploadFile(res, r.stored_name, r.filename);
 });
 
 app.delete('/api/reports/:rid', auth(), (req, res) => {
@@ -5685,9 +6305,7 @@ app.get('/api/files/:aid', auth(), (req, res) => {
   if (!a) return res.status(404).send('Not found');
   if (!a.patient_id) return res.status(403).send('Forbidden');
   if (!requireOwn(req, res, getP(a.patient_id))) return;
-  const fp = path.join(uploadDir, a.stored_name);
-  if (!fs.existsSync(fp)) return res.status(404).send('File missing');
-  res.sendFile(fp);
+  return safeSendUploadFile(res, a.stored_name, a.filename);
 });
 
 /* ================= 诊疗时间轴事件 =================
@@ -6336,6 +6954,8 @@ app.post('/api/patients/:id/events/:eid/images', auth(), upload.array('images', 
   if (!requireOwn(req, res, p)) { discardUploadedFiles(req.files); return; }
   const e = getEventOwned(req.params.eid, p.id);
   if (!e) { discardUploadedFiles(req.files); return res.status(404).json({ error: '事件不存在' }); }
+  const imgErr = validateUploadedRasterFiles(req.files);
+  if (imgErr) { discardUploadedFiles(req.files); return res.status(400).json({ error: imgErr }); }
   const total = db.prepare('SELECT COUNT(*) AS n FROM timeline_images WHERE event_id=?').get(e.id).n;
   if (total + (req.files || []).length > 10) {
     discardUploadedFiles(req.files);
@@ -6364,9 +6984,7 @@ app.get('/api/timeline-images/:iid/file', auth(), (req, res) => {
   if (!img) return res.status(404).send('Not found');
   const ev = db.prepare('SELECT patient_id FROM timeline_events WHERE id=?').get(img.event_id);
   if (!ev || !requireOwn(req, res, getP(ev.patient_id))) return;
-  const fp = path.join(uploadDir, img.stored_name);
-  if (!fs.existsSync(fp)) return res.status(404).send('File missing');
-  res.sendFile(fp);
+  return safeSendUploadFile(res, img.stored_name, img.filename);
 });
 
 app.delete('/api/timeline-images/:iid', auth(), (req, res) => {
@@ -6399,28 +7017,33 @@ app.get('/api/users', auth(true), (req, res) => {
 
 app.post('/api/users', auth(true), (req, res) => {
   const { username, display, role, password } = req.body || {};
-  if (!username || !password || password.length < 6) {
-    return res.status(400).json({ error: '请填写用户名，密码至少6位' });
+  if (!username || !String(username).trim()) {
+    return res.status(400).json({ error: '请填写用户名' });
   }
+  const pwErr = validatePasswordStrength(password);
+  if (pwErr) return res.status(400).json({ error: pwErr });
   if (db.prepare('SELECT 1 FROM users WHERE username=?').get(username)) {
     return res.status(400).json({ error: '用户名已存在' });
   }
-  db.prepare('INSERT INTO users(username,display_name,role,pass_hash,created_at) VALUES(?,?,?,?,?)')
-    .run(username, display || username, role === 'admin' ? 'admin' : 'user',
+  const ALLOWED_ROLES = new Set(['admin', 'user', 'clinician', 'coordinator', 'researcher']);
+  const safeRole = ALLOWED_ROLES.has(role) ? role : 'user';
+  db.prepare('INSERT INTO users(username,display_name,role,pass_hash,created_at,token_version) VALUES(?,?,?,?,?,1)')
+    .run(username, display || username, safeRole,
          bcrypt.hashSync(password, 10), new Date().toISOString());
-  logAudit(req.user.username, 'CREATE_USER', username);
+  logAudit(req.user.username, 'CREATE_USER', username, { ip: clientIp(req), targetTable: 'users', targetId: username });
   res.json({ ok: true });
 });
 
 app.put('/api/users/:u/password', auth(true), (req, res) => {
   const { password } = req.body || {};
-  if (!password || password.length < 6) return res.status(400).json({ error: '密码至少6位' });
+  const pwErr = validatePasswordStrength(password);
+  if (pwErr) return res.status(400).json({ error: pwErr });
   if (!db.prepare('SELECT 1 FROM users WHERE username=?').get(req.params.u)) {
     return res.status(404).json({ error: '用户不存在' });
   }
-  db.prepare('UPDATE users SET pass_hash=? WHERE username=?')
+  db.prepare('UPDATE users SET pass_hash=?, token_version=COALESCE(token_version,1)+1 WHERE username=?')
     .run(bcrypt.hashSync(password, 10), req.params.u);
-  logAudit(req.user.username, 'RESET_PASSWORD', req.params.u);
+  logAudit(req.user.username, 'RESET_PASSWORD', req.params.u, { ip: clientIp(req), targetTable: 'users', targetId: req.params.u });
   res.json({ ok: true });
 });
 
@@ -6695,7 +7318,21 @@ app.post('/api/backup/import', auth(true), (req, res) => {
   if (!data || !Array.isArray(data.patients)) {
     return res.status(400).json({ error: '备份文件格式不正确' });
   }
-  const added = db.transaction(() => {
+  /* 覆盖导入前先将旧 uploads 暂存到临时目录，待 SQLite 事务成功后再删除，失败则原子还原 */
+  let stagedUploadBackup = null;
+  if (mode === 'overwrite') {
+    stagedUploadBackup = path.join(dataDir, 'uploads-bak-' + Date.now() + '-' + crypto.randomBytes(4).toString('hex'));
+    fs.mkdirSync(stagedUploadBackup, { recursive: true });
+    for (const entry of fs.readdirSync(uploadDir)) {
+      const src = path.join(uploadDir, entry);
+      const dst = path.join(stagedUploadBackup, entry);
+      try { fs.renameSync(src, dst); } catch (e) {}
+    }
+    fs.mkdirSync(path.join(uploadDir, 'ai-intake'), { recursive: true });
+  }
+  let added = 0;
+  try {
+    added = db.transaction(() => {
     if (mode === 'overwrite') {
       /* 清空顺序要满足外键：先删子表 timeline_images → timeline_events，
          再删 psa/testo/labs/medication/reports，最后删 patients。
@@ -6731,15 +7368,6 @@ app.post('/api/backup/import', auth(true), (req, res) => {
          patient_id 无外键，必须在此清理，否则覆盖导入后残留上一批患者的审核数据。 */
       db.prepare('DELETE FROM ai_intake_sessions').run();
       db.prepare('DELETE FROM patients').run();
-      fs.readdirSync(uploadDir).forEach(f => {
-        try { fs.unlinkSync(path.join(uploadDir, f)); } catch (e) {}
-      });
-      /* AI 材料图片与文本单独存放在 ai-intake/ 子目录，上面的 readdir 只清根目录，
-         子目录里的物理文件要单独清理（unlinkSync 对目录会失败并被吞，不会误删目录）。 */
-      const aiUpDir = path.join(uploadDir, 'ai-intake');
-      if (fs.existsSync(aiUpDir)) {
-        fs.readdirSync(aiUpDir).forEach(f => { try { fs.unlinkSync(path.join(aiUpDir, f)); } catch (e) {} });
-      }
     }
     const exist = new Set(db.prepare('SELECT id FROM patients').all().map(r => r.id));
     /* 导入时保留备份里的原始登记人：否则一次导入会把全部患者改归到导入者名下。
@@ -7177,14 +7805,60 @@ app.post('/api/backup/import', auth(true), (req, res) => {
     }
     return n;
   })();
+  } catch (err) {
+    if (stagedUploadBackup && fs.existsSync(stagedUploadBackup)) {
+      for (const entry of fs.readdirSync(uploadDir)) {
+        try { fs.rmSync(path.join(uploadDir, entry), { recursive: true, force: true }); } catch (e) {}
+      }
+      for (const entry of fs.readdirSync(stagedUploadBackup)) {
+        try { fs.renameSync(path.join(stagedUploadBackup, entry), path.join(uploadDir, entry)); } catch (e) {}
+      }
+      try { fs.rmSync(stagedUploadBackup, { recursive: true, force: true }); } catch (e) {}
+    }
+    throw err;
+  }
+  if (stagedUploadBackup && fs.existsSync(stagedUploadBackup)) {
+    try { fs.rmSync(stagedUploadBackup, { recursive: true, force: true }); } catch (e) {}
+  }
   backfillFileAssets();
-  logAudit(req.user.username, 'IMPORT_BACKUP', mode + ' 模式，导入 ' + added + ' 位患者');
+  logAudit(req.user.username, 'IMPORT_BACKUP', mode + ' 模式，导入 ' + added + ' 位患者', { ip: clientIp(req) });
   res.json({ ok: true, added, mode });
 });
 
-/* 审计日志（管理员） */
+/* SQLite 在线热备快照（管理员，不阻塞读写） */
+app.post('/api/backup/sqlite-snapshot', auth(true), async (req, res, next) => {
+  try {
+    const snapDir = path.join(dataDir, 'backups');
+    fs.mkdirSync(snapDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const filename = 'clinical-' + stamp + '.db';
+    const dest = path.join(snapDir, filename);
+    await db.backup(dest);
+    const bytes = fs.statSync(dest).size;
+    logAudit(req.user.username, 'SQLITE_SNAPSHOT', filename + ' (' + bytes + ' B)', { ip: clientIp(req) });
+    res.json({ ok: true, filename, bytes, createdAt: new Date().toISOString() });
+  } catch (e) {
+    next(e);
+  }
+});
+
+/* 审计日志（管理员，支持分页与筛选，默认向后兼容返回数组） */
 app.get('/api/audit', auth(true), (req, res) => {
-  res.json(db.prepare('SELECT ts,username,action,detail FROM audit_log ORDER BY id DESC LIMIT 200').all());
+  const limit = Math.min(Math.max(Number(req.query.limit) || 200, 1), 1000);
+  const offset = Math.max(Number(req.query.offset) || 0, 0);
+  const where = [];
+  const params = [];
+  if (req.query.username) { where.push('username=?'); params.push(String(req.query.username).trim()); }
+  if (req.query.action) { where.push('action=?'); params.push(String(req.query.action).trim()); }
+  if (req.query.from) { where.push('ts>=?'); params.push(String(req.query.from).trim()); }
+  if (req.query.to) { where.push('ts<=?'); params.push(String(req.query.to).trim()); }
+  const clause = where.length ? (' WHERE ' + where.join(' AND ')) : '';
+  const items = db.prepare('SELECT id,ts,username,action,detail,ip,target_table,target_id,before_json,after_json FROM audit_log' + clause + ' ORDER BY id DESC LIMIT ? OFFSET ?').all(...params, limit, offset);
+  if (String(req.query.paged) === '1') {
+    const total = db.prepare('SELECT COUNT(*) AS n FROM audit_log' + clause).get(...params).n;
+    return res.json({ items, total, limit, offset });
+  }
+  res.json(items);
 });
 
 /* ================= AI 病历登记 =================
@@ -7213,7 +7887,11 @@ backfillFileAssets();
 /* ================= 错误处理与启动 ================= */
 app.use((err, req, res, next) => {
   console.error(err);
-  res.status(500).json({ error: err.message || '服务器内部错误' });
+  if (err && (err.status === 400 || err instanceof multer.MulterError)) {
+    return res.status(400).json({ error: err.message || '请求参数或上传文件不合法' });
+  }
+  const isProd = process.env.NODE_ENV === 'production';
+  res.status(err?.status || 500).json({ error: isProd ? '服务器内部错误，请联系管理员' : (err?.message || '服务器内部错误') });
 });
 
 /* 默认只监听本机回环地址：外部流量必须经 Nginx 反向代理进入，
@@ -7265,6 +7943,15 @@ function backfillMirrorEvents() {
   if (n) console.log('🔧 已补齐 ' + n + ' 条治疗实施镜像事件');
 }
 backfillMirrorEvents();
+ensureDerivedIndexSchema(db);
+try {
+  const idxRes = rebuildDerivedIndex(db, buildPatient, buildResearchMaps);
+  if (idxRes.rebuilt) {
+    console.log('⚡ 已构建物化派生索引：' + idxRes.count + ' 位患者（耗时 ' + idxRes.ms + ' ms）');
+  }
+} catch (e) {
+  console.error('⚠ 物化派生索引初始化失败：', e.message);
+}
 
 app.listen(PORT, HOST, () => {
   /* 注意：deploy.sh 用 STARTUP_MARK="服务已启动" 校验启动成功，改动本行文案时必须保留该子串 */

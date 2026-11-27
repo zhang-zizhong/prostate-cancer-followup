@@ -28,6 +28,13 @@ const REQUIRED_MODULES = [
   '/cohort-core.js',
   '/export-core.js',
   '/ai-intake-ui.js',
+  '/charts-cockpit.js',
+  '/pub-theme.js',
+  '/research-bioinfo.js',
+  '/research-lab.js',
+  '/workspace.js',
+  '/workbench-labels.js',
+  '/construct.js',
 ];
 
 let failures = 0;
