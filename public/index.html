@@ -1214,6 +1214,14 @@ main{padding:22px 28px}
 #patients .mgmt-tools input[type=text],#patients .mgmt-tools select{font-size:14px}
 #patients .mgmt-empty{font-size:13px}
 #patients .mr-name{font-size:14.5px;line-height:1.35}
+/* 左列姓名是医生扫读的第一信息。aurora-glass.css 的 .mr-name > span
+   {font-size:10.5px!important} 会把姓名和病历号一起压小，这里用
+   id + !important 单独把姓名放出来，其余仍保持小字层级。
+   放大后姓名+病历号+归属徽标放不进 272px 的行宽，必须禁止换行：
+   否则「朱国华」这类三字名会把病历号和徽标挤到第二行，行高从 68 涨到 89。 */
+#patients .mr-name{flex-wrap:nowrap;column-gap:5px}
+#patients .mr-name .mr-nm{font-size:16.5px!important;line-height:1.25;font-weight:700;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+#patients .mr-name>span:not(.mr-nm){font-size:11.5px!important;flex:0 0 auto}
 #patients .mr-sub{font-size:12px;line-height:1.5;margin-top:3px}
 #patients .mgmt-row .ch-status{font-size:11.5px;padding:3px 7px}
 #patients .mgmt-row .btn-sm{font-size:12px}
@@ -1713,7 +1721,7 @@ main{padding:22px 28px}
 <script src="/cohort-core.js"></script>
 <script src="/export-core.js"></script>
 <script src="/workbench-labels.js?v=20261108-v6"></script>
-<script src="/charts-cockpit.js?v=20261127-cockpit-allmeds-v4"></script>
+<script src="/charts-cockpit.js?v=20261127-cockpit-contrast-v5"></script>
 <script src="/pub-theme.js?v=20261127-m5-v2"></script>
 <script src="/research-bioinfo.js?v=20261127-m5-v2"></script>
 <script src="/research-lab.js?v=20261127-wf-select-v3"></script>
@@ -4351,7 +4359,7 @@ async function renderMgmt() {
       return '<div class="mgmt-row risk-' + r + (p.id === selectedId ? ' selected' : '') + '" data-pid="' + htmlAttr(p.id) + '" onclick="selectPatient(this.dataset.pid)">' +
         '<span class="risk-dot" style="background:' + riskColor(r) + '"></span>' +
         '<div class="mr-info">' +
-          '<div class="mr-name"><span>' + htmlAttr(p.name) + '</span><span style="color:var(--text-light);font-weight:500;font-size:11.5px">' + htmlAttr(p.id) + '</span>' + badge(p) + '</div>' +
+          '<div class="mr-name"><span class="mr-nm">' + htmlAttr(p.name) + '</span><span style="color:var(--text-light);font-weight:500;font-size:11.5px">' + htmlAttr(p.id) + '</span>' + badge(p) + '</div>' +
           '<div class="mr-sub">' + (p.age != null ? htmlAttr(p.age) + '岁' : '—') + ' · ' + htmlAttr(p.stageSummary || '分期未录') + (p.treatment ? ' · ' + htmlAttr(p.treatment) : '') + '</div>' +
         '</div>' +
         '<span class="ch-status ' + statusClassByCode(p.diseaseCode) + '" style="flex-shrink:0">' + htmlAttr(p.diseaseLabel) + '</span>' +

@@ -26,17 +26,21 @@
     return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   };
 
-  /* 治疗大类配色（与松绿构成视觉规范统一） */
+  /* 治疗大类配色（与松绿构成视觉规范统一）
+     —— 药条里的药名是白色 9px 小字，底色必须够深才算可读。原先的浅色
+     （支持用药 #8B9A93、合并症 #7C8B96、化疗 #C2662D）白字对比度只有
+     2.4–3.1，几乎糊成一片。下面这组按「白字 + 0.82 透明度叠在 #fbfcfc」
+     实测，最差也 ≥4.6:1（WCAG AA 4.5 门槛），见 commit 说明。 */
   const CAT_META = {
-    adt:       { label: 'ADT 去势',   color: '#00694B' },
-    arpi:      { label: 'ARPI 新内分', color: '#2A4E86' },
-    endocrine: { label: '一代抗雄',   color: '#2A7480' },
-    chemo:     { label: '化疗',       color: '#C2662D' },
-    parp:      { label: 'PARP/靶向',  color: '#5A4A87' },
-    radionuclide: { label: '核素',    color: '#8A5A2B' },
-    bone:      { label: '骨保护',     color: '#54766B' },
-    support:   { label: '支持用药',   color: '#8B9A93' },
-    other:     { label: '合并症用药', color: '#7C8B96' }
+    adt:       { label: 'ADT 去势',   color: '#00543C' },  // 8.10 / 5.70
+    arpi:      { label: 'ARPI 新内分', color: '#22406E' }, // 9.20 / 6.20
+    endocrine: { label: '一代抗雄',   color: '#1F5A63' },  // 7.08 / 4.98
+    chemo:     { label: '化疗',       color: '#8A3F12' },  // 6.81 / 4.97
+    parp:      { label: 'PARP/靶向',  color: '#473869' },  // 9.18 / 6.17
+    radionuclide: { label: '核素',    color: '#6E4218' },  // 7.73 / 5.40
+    bone:      { label: '骨保护',     color: '#3F5D52' },  // 6.57 / 4.64
+    support:   { label: '支持用药',   color: '#4C5B54' },  // 6.50 / 4.60
+    other:     { label: '合并症用药', color: '#4A5862' }   // 6.59 / 4.66
   };
 
   /* 泳道顺序：肿瘤治疗 → 支持 → 合并症。合并症排最后，避免长期慢病用药
