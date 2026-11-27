@@ -51,24 +51,41 @@
     workspace: null
   };
 
+  /* 会画进泳道的用药大类，与下方 laneOrder 严格一致。
+     合并症用药（category 'other'：降压/降糖/他汀/抑酸…）不进任何泳道，
+     只出现在悬浮卡的「当时用药」里；它们若参与时间轴取范围，横轴会被
+     拉到确诊前好几年（PC-106 的氨氯地平起于 2017），整块图左边半屏空白，
+     而那片区域其实什么都不会画。 */
+  const LANE_MED_CATS = ['adt', 'arpi', 'endocrine', 'chemo', 'parp', 'radionuclide', 'bone', 'support'];
+  const laneMedCat = m => String((m && m.category) || 'support').toLowerCase();
+
   function collectRange(p, w) {
-    const ts = [];
-    const push = d => { const m = msOf(d); if (Number.isFinite(m)) ts.push(m); };
-    push(p.date);
-    push(p.surgDate);
-    push(p.rtEndDate);
-    arr(p.psa).forEach(x => push(x.date));
-    arr(p.testo).forEach(x => push(x.date));
-    arr(p.medications).forEach(m => { push(m.startDate); push(m.endDate || todayIso()); });
-    arr(p.radiationRecords).forEach(r => { push(r.startDate); push(r.endDate || r.startDate); });
-    arr(p.events).forEach(e => push(e.date));
-    arr(p.outcomes).forEach(o => push(o.eventDate));
-    if (!ts.length) {
+    const all = [];       // 全部可画时间点：决定右端
+    const clinic = [];    // 诊疗记录：决定左端（长期用药允许从窗口左边缘延伸进来）
+    const pushAll = d => { const m = msOf(d); if (Number.isFinite(m)) all.push(m); };
+    const pushClinic = d => { const m = msOf(d); if (Number.isFinite(m)) { all.push(m); clinic.push(m); } };
+    pushClinic(p.date);
+    pushClinic(p.surgDate);
+    pushClinic(p.rtEndDate);
+    arr(p.psa).forEach(x => pushClinic(x.date));
+    arr(p.testo).forEach(x => pushClinic(x.date));
+    arr(p.radiationRecords).forEach(r => { pushClinic(r.startDate); pushClinic(r.endDate || r.startDate); });
+    arr(p.events).forEach(e => pushClinic(e.date));
+    arr(p.outcomes).forEach(o => pushClinic(o.eventDate));
+    arr(p.medications).forEach(m => {
+      if (LANE_MED_CATS.indexOf(laneMedCat(m)) < 0) return;
+      pushAll(m.startDate); pushAll(m.endDate || todayIso());
+    });
+    if (!all.length) {
       const now = msOf(todayIso());
       return { min: now - 180 * 86400000, max: now };
     }
-    const min = Math.min(...ts);
-    const max = Math.max(...ts);
+    const max = Math.max(...all);
+    /* 左端只认诊疗记录。长期用药（骨质疏松的阿仑膦酸钠、降压/降糖药）常比
+       首次 PSA 早好几年，让它们决定左端就会在曲线之前空出一大截；这些药
+       本来就该显示成「窗口开始前已在服用」，条形从左边框起画即可（绘制处
+       已按 winStart 裁剪），开始日期在悬浮卡里仍看得到。 */
+    const min = clinic.length ? Math.min(...clinic) : Math.min(...all);
     const pad = Math.max(15 * 86400000, (max - min) * 0.04);
     return { min: min - pad, max: max + pad };
   }
@@ -106,6 +123,12 @@
     const stepMonths = spanDays > 1800 ? 12 : spanDays > 720 ? 6 : spanDays > 240 ? 3 : 1;
     let y = d0.getUTCFullYear();
     let m = Math.floor(d0.getUTCMonth() / stepMonths) * stepMonths;
+    /* 轴首是「首个数据 - 4% 留白」，通常不落在整年刻度上。只按整年打刻度时
+       左端会缺一个年份（2022-01 起轴，第一个标签却是 2023）。只要离下一个
+       整年刻度还够远（>60 天，不会贴字），就在轴首补一个年份刻度。 */
+    if (stepMonths >= 12 && Date.UTC(y, m, 1) < startMs && Date.UTC(y + 1, 0, 1) - startMs > 60 * 86400000) {
+      ticks.push({ ms: startMs, label: String(y), major: true });
+    }
     for (let guard = 0; guard < 80; guard++) {
       const t = Date.UTC(y, m, 1);
       if (t > endMs) break;
@@ -145,7 +168,7 @@
     const hasLocal = !!(p.surgDate || (a && a.surgeryCtx && a.surgeryCtx.since) || rads.length);
     if (hasLocal) lanes.push({ key: '_local', label: '手术/放疗', color: '#1F4658', items: [] });
     for (const cat of laneOrder) {
-      const items = meds.filter(m => (m.category || 'support') === cat);
+      const items = meds.filter(m => laneMedCat(m) === cat);
       if (items.length) lanes.push({ key: cat, label: (CAT_META[cat] || { label: cat }).label, color: (CAT_META[cat] || { color: '#607d8b' }).color, items });
     }
 
