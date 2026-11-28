@@ -4635,3 +4635,221 @@ header .nav-tab:hover{transform:none!important}
     background:#fff!important;border-color:#000!important;color:#000!important;
   }
 }
+
+/* =========================================================================
+ * V30 · 患者工作台风险头部三色（绿 / 黄 / 红）低饱和柔化
+ * -------------------------------------------------------------------------
+ * 替换原高饱和纯色实底（#00875A / #E0AE33 / #A8443C）为柔和低饱和色纸底 +
+ * 深色墨字 + 左侧 8px 语义粗条，降低视觉刺激并保持三态清晰区分与高对比可读性。
+ * ========================================================================= */
+.panel-title.tone-green,#edit-title.tone-green,#editPanel #edit-title.tone-green{
+  background:#E1EFE7!important;color:#123326!important;
+  border-color:#8AB59E!important;border-left:8px solid var(--brand)!important;
+}
+.panel-title.tone-yellow,#edit-title.tone-yellow,#editPanel #edit-title.tone-yellow{
+  background:#F6EBD0!important;color:#352908!important;
+  border-color:#D2BA80!important;border-left:8px solid #C9971F!important;
+}
+.panel-title.tone-red,#edit-title.tone-red,#editPanel #edit-title.tone-red{
+  background:#F5E2DF!important;color:#3F1714!important;
+  border-color:#D5A39D!important;border-left:8px solid var(--red)!important;
+}
+/* 左侧装饰竖点与语义色同步 */
+.panel-title.tone-green::before,#edit-title.tone-green::before{background:var(--brand)!important}
+.panel-title.tone-yellow::before,#edit-title.tone-yellow::before{background:#9A7414!important}
+.panel-title.tone-red::before,#edit-title.tone-red::before{background:var(--red)!important}
+
+/* 三态低饱和浅底下的姓名、ID、元数据带与链接：统一深墨高对比可读 */
+.panel-title.tone-green .ws2-name,#edit-title.tone-green .ws2-name{color:#102B21!important}
+.panel-title.tone-green .ws2-name span,#edit-title.tone-green .ws2-name span{color:#35594B!important}
+.panel-title.tone-green .ws2-meta-strip,#edit-title.tone-green .ws2-meta-strip{color:#294A3D!important}
+.panel-title.tone-green .ws2-meta-strip .ws2-meta-hi,#edit-title.tone-green .ws2-meta-strip .ws2-meta-hi{color:#0D241B!important}
+.panel-title.tone-green a,#edit-title.tone-green a{color:var(--brand-deep)!important}
+
+.panel-title.tone-yellow .ws2-name,#edit-title.tone-yellow .ws2-name{color:#2E2405!important}
+.panel-title.tone-yellow .ws2-name span,#edit-title.tone-yellow .ws2-name span{color:#5E4C1B!important}
+.panel-title.tone-yellow .ws2-meta-strip,#edit-title.tone-yellow .ws2-meta-strip{color:#4D3D10!important}
+.panel-title.tone-yellow .ws2-meta-strip .ws2-meta-hi,#edit-title.tone-yellow .ws2-meta-strip .ws2-meta-hi{color:#231B04!important}
+.panel-title.tone-yellow a,#edit-title.tone-yellow a{color:#6B4E0A!important}
+
+.panel-title.tone-red .ws2-name,#edit-title.tone-red .ws2-name{color:#3A1411!important}
+.panel-title.tone-red .ws2-name span,#edit-title.tone-red .ws2-name span{color:#6E3530!important}
+.panel-title.tone-red .ws2-meta-strip,#edit-title.tone-red .ws2-meta-strip{color:#5A2622!important}
+.panel-title.tone-red .ws2-meta-strip .ws2-meta-hi,#edit-title.tone-red .ws2-meta-strip .ws2-meta-hi{color:#2E0E0C!important}
+.panel-title.tone-red a,#edit-title.tone-red a{color:var(--red-deep)!important}
+
+/* 移动端吸顶紧凑条同步低饱和柔化 */
+@media(max-width:860px){
+  .cx-headbar.cx-tone-green{background:#E1EFE7!important;color:#102B21!important;border-bottom:2px solid var(--brand)!important}
+  .cx-headbar.cx-tone-yellow{background:#F6EBD0!important;color:#2E2405!important;border-bottom:2px solid #C9971F!important}
+  .cx-headbar.cx-tone-red{background:#F5E2DF!important;color:#3A1411!important;border-bottom:2px solid var(--red)!important}
+  .cx-headbar.cx-tone-green .cx-hb-risk,.cx-headbar.cx-tone-yellow .cx-hb-risk,.cx-headbar.cx-tone-red .cx-hb-risk{
+    background:rgba(17,17,17,.08)!important;color:inherit!important;
+  }
+}
+
+/* =========================================================================
+ * V31 · 全站按钮配色柔化与层级统一
+ * -------------------------------------------------------------------------
+ * 原则：主操作（松绿实底）与关键入口（石板蓝）保持清晰醒目；
+ *       次操作、轻量切换与退出按钮降饱和、去刺眼浓黄悬停闪动与荧光阴影；
+ *       危险操作常态克制浅粉、悬停转砖红实底警示。
+ * ========================================================================= */
+
+/* 1. 顶栏退出按钮：去浓黄，改为低调暖纸灰绿 + 悬停柔和红警示 */
+header .btn-logout,.btn-logout{
+  background:#F6F2E9!important;color:#3F4A42!important;
+  border:1.5px solid #9AA79A!important;box-shadow:none!important;
+}
+header .btn-logout:hover,.btn-logout:hover{
+  background:#F5E2DF!important;color:var(--red-deep)!important;
+  border-color:var(--red)!important;
+}
+
+/* 2. 总览页 CSCO 指南路径入口：沉稳石板蓝 + 柔和米金副标 */
+.ov-path-entry{
+  background:#34578C!important;color:#fff!important;
+  border:2px solid #26426B!important;
+  box-shadow:3px 3px 0 rgba(42,78,134,.20)!important;
+}
+.ov-path-entry:hover{
+  background:#27436D!important;color:#fff!important;
+  box-shadow:4px 4px 0 rgba(42,78,134,.28)!important;
+}
+.ov-path-entry span{color:#F3DE9E!important}
+
+/* 3. 全站一级主按钮 (.btn-primary / .btn-green)：保持醒目松绿，柔化投影 */
+.btn-primary{
+  background:var(--brand)!important;color:#fff!important;
+  border-color:var(--brand-deep)!important;
+}
+.btn-primary:hover{
+  background:#00523A!important;border-color:#003D2C!important;
+  box-shadow:4px 4px 0 rgba(0,105,75,.28)!important;
+}
+.btn-green{
+  background:#1F7A58!important;color:#fff!important;border-color:#145A40!important;
+}
+.btn-green:hover{
+  background:#165E43!important;border-color:#0F4531!important;
+  box-shadow:4px 4px 0 rgba(31,122,88,.26)!important;
+}
+
+/* 4. 全站二级描边按钮与微型按钮：去刺眼浓黄悬停，改柔和浅松绿纸 */
+.btn-outline{
+  background:#fff!important;color:#1E4436!important;
+  border:2px solid #6E9484!important;
+}
+.btn-outline:hover{
+  background:#EAF3EE!important;color:#102B21!important;
+  border-color:var(--brand)!important;
+  box-shadow:3px 3px 0 rgba(0,105,75,.20)!important;
+}
+.ws2-mini-btn,.med-mini-btn,.ws2-visit-item .ws2-mini-btn{
+  background:#fff!important;color:#27453A!important;
+  border:1.5px solid #7C9D8F!important;
+}
+.ws2-mini-btn:hover,.med-mini-btn:hover,.ws2-visit-item .ws2-mini-btn:hover{
+  background:#EAF3EE!important;color:#102B21!important;
+  border-color:var(--brand)!important;
+  box-shadow:2px 2px 0 rgba(0,105,75,.18)!important;
+}
+.record-menu-btn{
+  background:#fff!important;color:#1E4436!important;
+  border:2px solid #6E9484!important;
+}
+.record-menu-btn:hover{
+  background:#F6EBD0!important;color:#2E2405!important;
+  border-color:#B58D2D!important;
+  box-shadow:4px 4px 0 rgba(181,141,45,.24)!important;
+}
+
+/* 5. 全站危险按钮统一：常态克制浅粉红边，悬停醒目砖红实底 */
+.btn-danger,.ws2-mini-btn.danger,.ws2-visit-item .ws2-mini-btn.danger{
+  background:#FDF2F0!important;color:var(--red-deep)!important;
+  border:2px solid #C2736C!important;box-shadow:none!important;
+}
+.btn-danger:hover,.ws2-mini-btn.danger:hover,.ws2-visit-item .ws2-mini-btn.danger:hover{
+  background:var(--red)!important;color:#fff!important;
+  border-color:#7E2F29!important;
+  box-shadow:3px 3px 0 rgba(168,68,60,.26)!important;
+}
+
+/* 6. 患者工作台头部按钮组：主操作松绿醒目，次操作统一干净白纸底（不再青紫黄撞色） */
+#edit-title .ws2-head-actions .btn{
+  box-shadow:2px 2px 0 rgba(17,17,17,.12)!important;
+}
+#edit-title .ws2-head-actions .btn.cx-a0{
+  background:var(--brand)!important;color:#fff!important;
+  border:2px solid var(--brand-deep)!important;
+  box-shadow:3px 3px 0 rgba(0,61,44,.22)!important;
+}
+#edit-title .ws2-head-actions .btn.cx-a0:hover{
+  background:#00523A!important;color:#fff!important;
+  border-color:#003D2C!important;
+  box-shadow:4px 4px 0 rgba(0,61,44,.28)!important;
+}
+#edit-title .ws2-head-actions .btn.cx-a1,
+#edit-title .ws2-head-actions .btn.cx-a2,
+#edit-title .ws2-head-actions .btn.cx-a3{
+  background:rgba(255,255,255,.92)!important;color:#1E3A2F!important;
+  border:2px solid #5E7E70!important;
+}
+#edit-title .ws2-head-actions .btn.cx-a1:hover,
+#edit-title .ws2-head-actions .btn.cx-a2:hover,
+#edit-title .ws2-head-actions .btn.cx-a3:hover{
+  background:#fff!important;color:#0E291F!important;
+  border-color:var(--brand)!important;
+  box-shadow:3px 3px 0 rgba(0,105,75,.22)!important;
+}
+#edit-title .ws2-head-actions .btn-danger,
+.panel-title[class*=tone-] .ws2-head-actions .btn-danger{
+  background:rgba(255,244,242,.95)!important;color:var(--red-deep)!important;
+  border:2px solid #C2736C!important;box-shadow:2px 2px 0 rgba(138,52,45,.16)!important;
+}
+#edit-title .ws2-head-actions .btn-danger:hover,
+.panel-title[class*=tone-] .ws2-head-actions .btn-danger:hover{
+  background:var(--red)!important;color:#fff!important;
+  border-color:#7E2F29!important;box-shadow:3px 3px 0 rgba(138,52,45,.28)!important;
+}
+
+/* 7. 视图切换器 / 工作台 Tab / 治疗段芯片：去浓黄底与浓黄悬停，保持激活态松绿醒目 */
+.patient-view-switch{
+  background:#EDF2EC!important;border:2px solid #88A395!important;
+}
+.patient-view-switch button{
+  color:#385247!important;border-right-color:#B5C7BC!important;
+}
+.patient-view-switch button:not(.active):hover{
+  background:#E1EAE2!important;color:#142E24!important;
+}
+.patient-view-switch button.active{
+  background:var(--brand)!important;color:#fff!important;
+}
+.ws2-tab:hover{
+  background:#EDF4EF!important;color:var(--brand-deep)!important;
+}
+.ws2-tab.active{
+  background:#E2EBE4!important;color:#102B21!important;
+}
+.ws2-epchip{
+  border-color:#7C9D8F!important;color:#27453A!important;
+}
+.ws2-epchip:not(.active):hover{
+  background:#EAF3EE!important;border-color:var(--brand)!important;color:#102B21!important;
+}
+.ws2-epchip.active{
+  background:var(--brand)!important;border-color:var(--brand-deep)!important;color:#fff!important;
+}
+
+/* 8. 登录页主按钮与浅色面板标题内按钮：柔化悬停阴影与底色 */
+.login-box .btn:hover{
+  background:#00523A!important;border-color:#003D2C!important;
+  box-shadow:5px 5px 0 rgba(224,174,51,.48)!important;
+}
+.login-box .btn:active{
+  box-shadow:2px 2px 0 rgba(224,174,51,.42)!important;
+}
+.panel-title:not([class*=tone-]) .btn:hover{
+  background:#EAF3EE!important;color:#102B21!important;
+}

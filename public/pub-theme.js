@@ -180,8 +180,8 @@
   /* ---------- SVG 顶刊公共排版与坐标组件 ---------- */
   function svgOpen(id, W, H, maxW) {
     const mw = maxW ? `max-width:${maxW}px;` : '';
-    return `<svg id="${id}" viewBox="0 0 ${W} ${H}" width="100%" style="${mw}display:block;background:#FFFFFF" xmlns="http://www.w3.org/2000/svg">` +
-      `<style>text{font-family:${FONT_STACK};fill:#111111} .pub-muted{fill:#555555} .pub-axis{stroke:#111111;stroke-width:${current().axisWidth};stroke-linecap:square;fill:none} .pub-tick{stroke:#111111;stroke-width:0.9;stroke-linecap:square} .pub-panel{font-size:15px;font-weight:800;fill:#111111} .pub-title{font-size:11.5px;font-weight:600;fill:#222222} .pub-axlbl{font-size:11px;font-weight:700;fill:#111111} .pub-ticklbl{font-size:9.8px;fill:#222222} .pub-it{font-style:italic}</style>` +
+    return `<svg id="${id}" class="pub-svg" viewBox="0 0 ${W} ${H}" width="100%" style="${mw}display:block;background:#FFFFFF" xmlns="http://www.w3.org/2000/svg">` +
+      `<style>.pub-svg text{font-family:${FONT_STACK}} .pub-svg text:not([fill]){fill:#111111} .pub-svg .pub-muted{fill:#555555} .pub-svg .pub-axis{stroke:#111111;stroke-width:${current().axisWidth};stroke-linecap:square;fill:none} .pub-svg .pub-tick{stroke:#111111;stroke-width:0.9;stroke-linecap:square} .pub-svg .pub-panel{font-size:15px;font-weight:800;fill:#111111} .pub-svg .pub-title{font-size:11.5px;font-weight:600;fill:#222222} .pub-svg .pub-axlbl{font-size:11px;font-weight:700;fill:#111111} .pub-svg .pub-ticklbl{font-size:9.8px;fill:#222222} .pub-svg .pub-it{font-style:italic}</style>` +
       `<rect x="0" y="0" width="${W}" height="${H}" fill="#FFFFFF"/>`;
   }
 

@@ -33,7 +33,8 @@
 
   const MODULE_GROUPS = [
     {
-      title: '一、生存与风险建模',
+      num: '01',
+      title: '生存与风险建模',
       items: [
         ['km', 'Kaplan-Meier 生存曲线'],
         ['cox', 'Cox 回归 & 亚组森林图'],
@@ -42,7 +43,8 @@
       ]
     },
     {
-      title: '二、疗效与治疗轨迹',
+      num: '02',
+      title: '疗效与治疗轨迹',
       items: [
         ['waterfall', 'PSA 瀑布图 (Waterfall)'],
         ['trajectory', '纵向群体轨迹 (PSA/化验/PRO)'],
@@ -51,7 +53,8 @@
       ]
     },
     {
-      title: '三、标志物与多组学',
+      num: '03',
+      title: '标志物与多组学',
       items: [
         ['biomarker', '标志物相关热图 & 小提琴图'],
         ['omics', '分子基因 & IHC OncoPrint'],
@@ -59,14 +62,16 @@
       ]
     },
     {
-      title: '四、安全性与无监督分型',
+      num: '04',
+      title: '安全性与无监督分型',
       items: [
         ['toxicity', 'CTCAE 毒性谱 & 方案热图'],
         ['cluster', 'PCA 降维聚类 & 共病网络']
       ]
     },
     {
-      title: '五、流行病学与基线质控',
+      num: '05',
+      title: '流行病学与基线质控',
       items: [
         ['trends', '年度趋势 & 12域多模态质控'],
         ['table1', '学术三线基线表 (Table 1+SMD)']
@@ -104,42 +109,47 @@
     if (box.dataset.ready === '1') { runCurrent(); return; }
     box.dataset.ready = '1';
     box.innerHTML = `
-      <div class="rl-builder">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-          <div><b style="font-size:13.5px;color:#00694B">组合队列筛选器（Cohort Builder）</b> <span class="ws2-muted">全服务端索引计算，支持万例规模秒级切片</span></div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <section class="rl-builder">
+        <div class="rl-builder-head">
+          <div class="rl-builder-title">
+            <b>组合队列筛选器 · Cohort Builder</b>
+            <span>全服务端索引计算，支持万例规模秒级切片</span>
+          </div>
+          <div class="rl-builder-actions">
             <button type="button" class="btn btn-primary btn-sm" onclick="ResearchLab.applyFilters()">▶ 应用筛选并分析</button>
             <button type="button" class="btn btn-outline btn-sm" onclick="ResearchLab.clearFilters()">重置</button>
             <button type="button" class="btn btn-outline btn-sm" onclick="ResearchLab.exportFilteredZip()">⬇ 导出筛选子队列 ZIP</button>
           </div>
         </div>
-        <div class="rl-filter-grid">
-          <div class="rl-field"><label>确诊日期起</label><input id="rl-diag-from" type="date"></div>
-          <div class="rl-field"><label>确诊日期止</label><input id="rl-diag-to" type="date"></div>
-          <div class="rl-field"><label>诊断年龄 ≥</label><input id="rl-age-min" type="number" min="20" max="110" placeholder="岁"></div>
-          <div class="rl-field"><label>诊断年龄 ≤</label><input id="rl-age-max" type="number" min="20" max="110" placeholder="岁"></div>
-          <div class="rl-field"><label>CSCO 风险分层</label>
-            <select id="rl-risk"><option value="">全部</option><option value="low">低危</option><option value="fav">中危(预后良好)</option><option value="unfav">中危(预后不良)</option><option value="high">高危</option><option value="veryhigh">极高危</option><option value="regional">区域(N1)</option><option value="metastatic">转移(M1)</option></select>
-          </div>
-          <div class="rl-field"><label>M 分期</label>
-            <select id="rl-mstage"><option value="">全部</option><option value="M0">M0</option><option value="M1a">M1a</option><option value="M1b">M1b</option><option value="M1c">M1c</option><option value="m1_nos">M1(未细分)</option></select>
-          </div>
-          <div class="rl-field"><label>ISUP 分级</label>
-            <select id="rl-isup"><option value="">全部</option><option value="1">ISUP 1</option><option value="2">ISUP 2</option><option value="3">ISUP 3</option><option value="4">ISUP 4</option><option value="5">ISUP 5</option></select>
-          </div>
-          <div class="rl-field"><label>治疗暴露</label>
-            <select id="rl-exp"><option value="">全部</option><option value="surgery">根治性手术</option><option value="rt">放疗</option><option value="adt">ADT</option><option value="arpi">ARPI</option><option value="chemo">化疗</option><option value="parp">PARP/试验</option></select>
-          </div>
-          <div class="rl-field"><label>随访时长 ≥ (月)</label><input id="rl-fu-min" type="number" min="0" placeholder="如 12"></div>
-          <div class="rl-field"><label>随访状态</label>
-            <select id="rl-status"><option value="">全部</option><option value="在访">在访</option><option value="失访">失访</option><option value="死亡">死亡</option></select>
+        <div class="rl-builder-body">
+          <div class="rl-filter-grid">
+            <div class="rl-field"><label>确诊日期起</label><input id="rl-diag-from" type="date"></div>
+            <div class="rl-field"><label>确诊日期止</label><input id="rl-diag-to" type="date"></div>
+            <div class="rl-field"><label>诊断年龄 ≥</label><input id="rl-age-min" type="number" min="20" max="110" placeholder="岁"></div>
+            <div class="rl-field"><label>诊断年龄 ≤</label><input id="rl-age-max" type="number" min="20" max="110" placeholder="岁"></div>
+            <div class="rl-field"><label>CSCO 风险分层</label>
+              <select id="rl-risk"><option value="">全部</option><option value="low">低危</option><option value="fav">中危(预后良好)</option><option value="unfav">中危(预后不良)</option><option value="high">高危</option><option value="veryhigh">极高危</option><option value="regional">区域(N1)</option><option value="metastatic">转移(M1)</option></select>
+            </div>
+            <div class="rl-field"><label>M 分期</label>
+              <select id="rl-mstage"><option value="">全部</option><option value="M0">M0</option><option value="M1a">M1a</option><option value="M1b">M1b</option><option value="M1c">M1c</option><option value="m1_nos">M1(未细分)</option></select>
+            </div>
+            <div class="rl-field"><label>ISUP 分级</label>
+              <select id="rl-isup"><option value="">全部</option><option value="1">ISUP 1</option><option value="2">ISUP 2</option><option value="3">ISUP 3</option><option value="4">ISUP 4</option><option value="5">ISUP 5</option></select>
+            </div>
+            <div class="rl-field"><label>治疗暴露</label>
+              <select id="rl-exp"><option value="">全部</option><option value="surgery">根治性手术</option><option value="rt">放疗</option><option value="adt">ADT</option><option value="arpi">ARPI</option><option value="chemo">化疗</option><option value="parp">PARP/试验</option></select>
+            </div>
+            <div class="rl-field"><label>随访时长 ≥ (月)</label><input id="rl-fu-min" type="number" min="0" placeholder="如 12"></div>
+            <div class="rl-field"><label>随访状态</label>
+              <select id="rl-status"><option value="">全部</option><option value="在访">在访</option><option value="失访">失访</option><option value="死亡">死亡</option></select>
+            </div>
           </div>
         </div>
         <div class="rl-consort" id="rlConsort">正在加载队列统计…</div>
-      </div>
+      </section>
       <div class="rl-pub-bar" id="rlPubBar"></div>
       <div class="rl-nav-groups">
-        ${MODULE_GROUPS.map(grp => `<div class="rl-nav-grp"><div class="rl-nav-grp-t">${esc(grp.title)}</div><div class="rl-subtabs">${grp.items.map(([k, l]) => `<button type="button" class="rl-subtab${ST.subtab === k ? ' active' : ''}" data-rltab="${k}" onclick="ResearchLab.setSubtab('${k}')">${esc(l)}</button>`).join('')}</div></div>`).join('')}
+        ${MODULE_GROUPS.map((grp, idx) => `<div class="rl-nav-grp rl-grp-${idx + 1}"><div class="rl-nav-grp-t"><i class="rl-grp-num">${esc(grp.num)}</i><span>${esc(grp.title)}</span></div><div class="rl-subtabs">${grp.items.map(([k, l]) => `<button type="button" class="rl-subtab${ST.subtab === k ? ' active' : ''}" data-rltab="${k}" onclick="ResearchLab.setSubtab('${k}')">${esc(l)}</button>`).join('')}</div></div>`).join('')}
       </div>
       <div id="rlBody"></div>`;
     renderPubBar();
@@ -176,7 +186,7 @@
     const body = document.getElementById('rlBody');
     if (!body) return;
     const seq = ++__rlReqSeq;
-    body.innerHTML = '<div class="rl-panel ws2-muted">正在服务端计算科研统计…</div>';
+    body.innerHTML = '<div class="rl-panel rl-loading">正在服务端计算科研统计…</div>';
     try {
       if (ST.subtab === 'km') await loadKm(body, seq);
       else if (ST.subtab === 'waterfall') await loadWaterfall(body, seq);
@@ -186,7 +196,7 @@
       else if (root.ResearchBioinfo) await root.ResearchBioinfo.load(ST.subtab, body, ST.filters, seq, s => s === __rlReqSeq);
     } catch (e) {
       if (seq !== __rlReqSeq) return;
-      body.innerHTML = '<div class="rl-panel" style="color:#a33">⚠ 统计计算失败：' + esc(e.message) + '</div>';
+      body.innerHTML = '<div class="rl-panel rl-error">⚠ 统计计算失败：' + esc(e.message) + '</div>';
     }
   }
 
@@ -201,11 +211,13 @@
     const c = data.consort;
     const cons = document.getElementById('rlConsort');
     if (cons && c) {
-      cons.innerHTML = `<span>CONSORT 纳排：</span>
-        <span class="rl-consort-step">可见总库 N = ${c.totalScope}</span> →
-        <span class="rl-consort-step">筛选入组 n = ${c.afterFilter}</span> →
-        <span class="rl-consort-step">终点可评估 n = ${c.eligible}</span>
-        ${c.excludedNoOrigin ? `<span class="ws2-muted">（排除缺起始/有效随访日期 ${c.excludedNoOrigin} 例）</span>` : ''}`;
+      cons.innerHTML = `<span class="rl-consort-lbl">CONSORT 纳排</span>
+        <span class="rl-consort-step is-total">可见总库 N = ${c.totalScope}</span>
+        <span class="rl-consort-arrow">→</span>
+        <span class="rl-consort-step is-filter">筛选入组 n = ${c.afterFilter}</span>
+        <span class="rl-consort-arrow">→</span>
+        <span class="rl-consort-step is-elig">终点可评估 n = ${c.eligible}</span>
+        ${c.excludedNoOrigin ? `<span class="rl-consort-note">（排除缺起始/有效随访日期 ${c.excludedNoOrigin} 例）</span>` : ''}`;
     }
 
     const pt = root.PubTheme;

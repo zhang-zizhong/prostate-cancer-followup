@@ -321,10 +321,10 @@
     /* (d) 列线图 Nomogram */
     const drawNomo = () => {
       const axes = data.nomogram.axes || [];
-      const W = 880, rowH = 38, H = 98 + (axes.length + 2) * rowH;
-      const xL = 200, xR = 840, spanW = xR - xL;
+      const W = 960, rowH = 42, H = 114 + (axes.length + 2) * rowH;
+      const xL = 188, xR = 768, spanW = xR - xL;
       const xPts = v => xL + (v / 100) * spanW;
-      let s = pt.svgOpen('rlNomoSvg', W, H, 940);
+      let s = pt.svgOpen('rlNomoSvg', W, H, 960);
       s += pt.panelHeader('d', `Clinical Risk Nomogram (${esc(data.targetLabel)})`, 14, 22);
 
       const yPts = 58;
@@ -339,17 +339,29 @@
       axes.forEach((ax, idx) => {
         const y = yPts + (idx + 1) * rowH;
         const xEnd = xPts(ax.ptsMax);
+        const axisLen = Math.max(0, xEnd - xL);
         s += `<text x="${xL - 12}" y="${y + 3.5}" text-anchor="end" font-size="10.2" font-weight="600">${esc(ax.label)}</text>`;
         s += `<line x1="${xL}" y1="${y}" x2="${xEnd.toFixed(1)}" y2="${y}" stroke="${th.primary}" stroke-width="1.5"/>`;
-        const ticks = (ax.lowEnd === 0 && ax.highEnd === 1) || (ax.lowEnd === 1 && ax.highEnd === 0) ? [0, 1] : [0, 0.25, 0.5, 0.75, 1];
-        ticks.forEach(t => {
-          const px = xL + t * (xEnd - xL);
+        const isBinary = (ax.lowEnd === 0 && ax.highEnd === 1) || (ax.lowEnd === 1 && ax.highEnd === 0);
+        const ticks = isBinary
+          ? [0, 1]
+          : (axisLen >= 145 ? [0, 0.25, 0.5, 0.75, 1] : (axisLen >= 72 ? [0, 0.5, 1] : [0, 1]));
+        const tightEnds = ticks.length === 2 && axisLen < 34;
+        ticks.forEach((t, ti) => {
+          const px = xL + t * axisLen;
           const val = ax.lowEnd + t * (ax.highEnd - ax.lowEnd);
           const vTxt = Math.abs(val - Math.round(val)) < 0.05 ? String(Math.round(val)) : val.toFixed(1);
           s += `<line x1="${px.toFixed(1)}" y1="${y - 3.5}" x2="${px.toFixed(1)}" y2="${y + 3.5}" stroke="${th.primary}" stroke-width="1.1"/>`;
-          s += `<text x="${px.toFixed(1)}" y="${y + 14}" text-anchor="middle" font-size="8.8" fill="#333333">${vTxt}</text>`;
+          if (tightEnds) {
+            const tx = ti === 0 ? px - 2 : px + 2;
+            const anc = ti === 0 ? 'end' : 'start';
+            s += `<text x="${tx.toFixed(1)}" y="${y + 14}" text-anchor="${anc}" font-size="8.8" fill="#333333">${vTxt}</text>`;
+          } else {
+            s += `<text x="${px.toFixed(1)}" y="${y + 14}" text-anchor="middle" font-size="8.8" fill="#333333">${vTxt}</text>`;
+          }
         });
-        s += `<text x="${Math.min(xR, xEnd + 8).toFixed(1)}" y="${y + 3.5}" font-size="8.8" fill="#555555">OR=${ax.or} (${pt.fmtPSvg(ax.p)})</text>`;
+        const orX = Math.min(xR + 10, xEnd + 10);
+        s += `<text x="${orX.toFixed(1)}" y="${y + 3.5}" font-size="8.8" fill="#555555">OR=${ax.or} (${pt.fmtPSvg(ax.p)})</text>`;
       });
 
       const yTot = yPts + (axes.length + 1) * rowH + 8;
@@ -364,16 +376,56 @@
         s += `<text x="${px.toFixed(1)}" y="${yTot + 15}" text-anchor="middle" font-size="9.2">${v}</text>`;
       }
 
-      const yProb = yTot + rowH;
+      const yProb = yTot + rowH + 10;
       s += `<text x="${xL - 12}" y="${yProb + 3.5}" text-anchor="end" font-size="10.5" font-weight="700" fill="${th.accent}">Predicted Risk</text>`;
       const rMap = data.nomogram.riskMapping || [];
       if (rMap.length >= 2) {
         const x0 = xTot(rMap[0].pts), x1 = xTot(rMap[rMap.length - 1].pts);
         s += `<line x1="${x0.toFixed(1)}" y1="${yProb}" x2="${x1.toFixed(1)}" y2="${yProb}" stroke="${th.accent}" stroke-width="1.8"/>`;
-        rMap.forEach(rm => {
+        const lbls = rMap.map(rm => {
           const px = xTot(rm.pts);
-          s += `<line x1="${px.toFixed(1)}" y1="${yProb - 4}" x2="${px.toFixed(1)}" y2="${yProb + 4}" stroke="${th.accent}" stroke-width="1.2"/>`;
-          s += `<text x="${px.toFixed(1)}" y="${yProb + 15}" text-anchor="middle" font-size="9.2" font-weight="700" fill="${th.accent}">${Math.round(rm.prob * 100)}%</text>`;
+          const txt = Math.round(rm.prob * 100) + '%';
+          return { px, txt, w: txt.length * 5.6 + 6 };
+        });
+        /* 检查单行是否拥挤；拥挤时自动上下交错排布并做同侧防碰撞过滤 */
+        let needStagger = false;
+        for (let i = 1; i < lbls.length; i++) {
+          if (lbls[i].px - lbls[i - 1].px < (lbls[i].w + lbls[i - 1].w) / 2 + 2) {
+            needStagger = true;
+            break;
+          }
+        }
+        /* 先绘制所有刻度短线 */
+        lbls.forEach(item => {
+          s += `<line x1="${item.px.toFixed(1)}" y1="${yProb - 4}" x2="${item.px.toFixed(1)}" y2="${yProb + 4}" stroke="${th.accent}" stroke-width="1.2"/>`;
+        });
+        /* 再按防碰撞策略放置刻度文字（始终优先保留首尾端点的百分比） */
+        const placedTop = [];
+        const placedBot = [];
+        const canPlace = (arr, x, w) => arr.every(p => Math.abs(p.x - x) >= (p.w + w) / 2 + 3);
+        const order = [0, lbls.length - 1];
+        for (let i = 1; i < lbls.length - 1; i++) order.push(i);
+        order.forEach(idx => {
+          const item = lbls[idx];
+          if (!needStagger) {
+            if (canPlace(placedBot, item.px, item.w)) {
+              placedBot.push({ x: item.px, w: item.w });
+              s += `<text x="${item.px.toFixed(1)}" y="${yProb + 15}" text-anchor="middle" font-size="9.0" font-weight="700" fill="${th.accent}">${item.txt}</text>`;
+            }
+          } else {
+            const preferTop = idx % 2 === 1;
+            const first = preferTop ? placedTop : placedBot;
+            const second = preferTop ? placedBot : placedTop;
+            if (canPlace(first, item.px, item.w)) {
+              first.push({ x: item.px, w: item.w });
+              const ly = preferTop ? (yProb - 8) : (yProb + 15);
+              s += `<text x="${item.px.toFixed(1)}" y="${ly}" text-anchor="middle" font-size="8.8" font-weight="700" fill="${th.accent}">${item.txt}</text>`;
+            } else if (canPlace(second, item.px, item.w)) {
+              second.push({ x: item.px, w: item.w });
+              const ly = preferTop ? (yProb + 15) : (yProb - 8);
+              s += `<text x="${item.px.toFixed(1)}" y="${ly}" text-anchor="middle" font-size="8.8" font-weight="700" fill="${th.accent}">${item.txt}</text>`;
+            }
+          }
         });
       }
       return s + '</svg>';

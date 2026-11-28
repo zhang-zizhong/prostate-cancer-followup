@@ -563,7 +563,7 @@
       STATE.winEnd = built.winEnd;
       STATE.markers = built.markers || [];
     } catch (e) {
-      return `<section class="ws2-card ck-card" id="ws2CockpitCard"><div class="ws2-card-h">全景同轴临床驾驶舱</div><div class="ws2-empty">驾驶舱渲染异常：${esc(e.message)}</div></section>`;
+      return `<section class="ws2-card ck-card" id="ws2CockpitCard"><div class="ws2-card-h">全景同轴临床时序图</div><div class="ws2-empty">图表渲染异常：${esc(e.message)}</div></section>`;
     }
 
     const fullSpan = Math.max(1, built.fullMax - built.fullMin);
@@ -576,7 +576,7 @@
     return `<section class="ws2-card ck-card" id="ws2CockpitCard">
       <div class="ck-head">
         <div>
-          <div class="ws2-card-h" style="margin:0">全景同轴临床驾驶舱 <span>PSA · 睾酮 · 治疗泳道 · 影像病理节点 严格时间对齐</span></div>
+          <div class="ws2-card-h" style="margin:0">全景同轴临床时序图 <span>PSA · 睾酮 · 治疗泳道 · 影像病理节点 严格时间对齐</span></div>
         </div>
         <div class="ck-toolbar">
           <div class="ck-group">${btn('all', '全部')}${btn('2y', '近2年')}${btn('1y', '近1年')}${btn('line', '当前线')}${btn('local', '术后/放疗后')}</div>
