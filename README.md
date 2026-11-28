@@ -1,16 +1,17 @@
-# 前列腺癌随访与科研数据库
+# 前列腺癌随访与科研数据库 · v2.1
 
-> **Prostate Cancer Follow-up & Research Database**
-> 面向泌尿外科 / 肿瘤科的**单病种科研数据平台**：从初诊、根治手术、放疗、内分泌治疗，到多线换药、随访预警、CRPC 判定与结局统计，把日常诊疗沉淀为可检索、可统计、可复用的研究队列。
+> **Prostate Cancer Follow-up & Research Database · Clinical & Bioinformatics Platform**
+> 面向泌尿外科 / 肿瘤科的**单病种临床与科研数据平台**：从初诊、根治手术、放疗、内分泌治疗，到多线换药、随访预警、CRPC 判定与结局统计；再把同一批结构化数据变成**全景同轴临床时序图**、**15 项科研与生信分析**与**可直接投稿的 300 DPI 图表** —— 让每一例病例，都成为证据。
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org)
-[![Tests](https://img.shields.io/badge/tests-102%20passing-00694B.svg)](#9-测试)
+[![Tests](https://img.shields.io/badge/tests-114%20passing-00694B.svg)](#9-测试)
+[![Research](https://img.shields.io/badge/research-15%20modules-2A4E86.svg)](#3-功能)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-![总览统计](screenshots/readme/overview.jpg)
+![总览](public/product-intro/assets/overview-home.png)
 
-> **产品介绍页**：登录页「了解产品」按钮可打开内置的产品介绍页（`public/product-intro/index.html`），以滚动动画演示数据展示、数据录入、自动计算与指南方案推荐；所有截图均为构造的模拟数据，素材随仓库本地提供，不依赖外部图床。
+> **产品介绍页**：登录页「了解产品」按钮可打开内置的产品介绍页（`public/product-intro/index.html`，v2.1 深色长页），逐章演示临床时序图、科研与生信、智能录入、自动计算与指南方案；含时序图实时交互演示、AI 登记五阶段演示台与 nmCRPC 缺睾酮拦截演示。所有截图均为构造的模拟数据，素材随仓库本地提供，不依赖外部图床。
 
 ---
 
@@ -48,6 +49,7 @@
 1. **把随访结构化** —— 用固定的访视模板、检验项目字典和判定规则，让每次随访落到可查询的字段，而不是散落在病程记录的自由文本里。
 2. **让数据质量可见** —— 总览页直接暴露「待补字段」「M1 未细分」「CRPC 待判定」「失访」等缺口，把补录变成日常动作。
 3. **降低录入成本** —— 可选的 AI 病历登记：上传出院小结/病理报告，模型抽取结构化字段，医生逐条审核后入库（也支持完全离线演练）。
+4. **让数据直接变成证据** —— 同一批结构化字段，既能在一屏内看成长病程全景（全景同轴临床时序图），也能在科研工作台做 15 项统计与生信分析，并按 Nature / Cell / Science / NEJM / Lancet Oncology 规范导出 300 DPI 图表。
 
 **三态语义贯穿全库**：`NULL` = 未评估、`0` = 评估为否、`1` = 是。「未评估」绝不当作「阴性」参与统计——这是科研数据可信的底线。
 
@@ -57,74 +59,76 @@
 
 ### 登录与总览
 
-| 登录 | 临床构成与科研就绪度 |
-|---|---|
-| ![登录](screenshots/readme/login.jpg) | ![图表](screenshots/readme/charts.jpg) |
+![总览](public/product-intro/assets/overview-home.png)
 
-总览页把「今日工作台」放在最前：随访到期、睾酮未达去势、CRPC 待判定、M1 未细分、数据待补、核心字段缺失——先处理这些，再看队列统计。
-
-![科研就绪度](screenshots/readme/readiness.jpg)
+总览页把「今日工作台」放在最前：随访到期、睾酮未达去势、CRPC 待判定、M1 未细分、数据待补、核心字段缺失六类待办按当日实时聚合，点击任意卡片直接定位患者名单；下方是队列构成、科研就绪度与可横向比对的队列表格。
 
 ### 患者工作台
 
-左侧患者列表按风险着色（绿=稳定 / 黄=需关注 / 红=紧急预警 / 灰=已终止随访），支持搜索、排序与分页；右侧是读优先的工作台：先看结论，再看记录，按需登记。
+![患者工作台](public/product-intro/assets/hero-workspace.png)
 
-![患者列表](screenshots/readme/patients.jpg)
+左侧患者列表按预警四色铺底（绿=稳定 / 黄=需关注 / 红=紧急预警 / 灰=已终止随访），支持搜索、排序与分页；右侧是读优先的工作台：先看结论（疾病 / 风险 / 去势 / 随访四宫格 + 一句话摘要），再看记录，按需登记。
 
-![患者工作台](screenshots/readme/workspace.jpg)
+### 全景同轴临床时序图
 
-头部徽章按语义分色（年龄 / 分期 / Gleason / ISUP / 风险 / 疾病 / 随访 / 治疗段 / 预警），一眼扫完患者当前状态；下方是诊疗路径、待办提醒与一句话摘要。
+![全景同轴临床时序图](public/product-intro/assets/cockpit-pc140.png)
 
-### 用药时间轴与化疗周期
+四轨严格同轴，长病程多线演进一眼看清：
 
-一条泳道 = 一个治疗大类，每段说明只占一行，用药再多也不会把时间轴撑高。横向滑动查看完整疗程，支持全程概览缩略图、当前视窗年月徽标、边缘药名吸附。化疗周期在总览默认折叠，标题直接给出「周期数 · 起止 · 减量 n 次 · 延迟 n 次」。
+1. **血清 PSA 动力学** —— 大跨度自动切对数轴 `Log₁₀`，Nadir 后上升段自动拟合 PSADT 倍增趋势线
+2. **血清睾酮去势带** —— 内嵌 50 / 20 ng/dL 参考线与绿区，去势逃逸与睾酮恢复一目了然
+3. **全大类治疗与用药泳道** —— 手术 / 放疗里程碑叠加 ADT、ARPI、一代抗雄、化疗、PARP、核素、骨保护、支持与合并症九类用药，一条泳道一类药
+4. **关键临床节点** —— 穿刺与根治病理、mpMRI / 骨扫描 / PSMA-PET 进展、CRPC 结局、G3+ 毒性精确落点
 
-![用药时间轴](screenshots/readme/med-timeline.jpg)
+鼠标悬停或触控滑动即得任意日期的临床切片（当时用药、最近 PSA / 睾酮、当日事件）。
 
-### 指南评估与药物特异性监测
+### MDT 一页纸
 
-CSCO 2026 指南评估逐条给出「标签 ↔ 结论 ↔ 依据出处」；药物特异性监测按药物毒性谱（PROS-B / PROS-N）列出应查项目与频次，状态分未做 / 已完成 / 异常三态。
+![MDT 一页纸](public/product-intro/assets/mdt-onepage.png)
 
-![指南评估与药物监测](screenshots/readme/csco-monitor.jpg)
+工作台右上角一键弹出：自动汇总疾病状态、CSCO 风险、去势水平、PSADT / Nadir、ECOG / Charlson 与完整时序图，可直接投屏讨论或打印存 PDF。
 
-### 随访记录册与治疗用药
+### 科研分析与生信绘图
 
-治疗段标签选中态为深松绿底白字；已完成的治疗段以蓝色色条与边框标识（进行中绿、已终止红），连续随访表逐行记录 PSA、睾酮、疗效与毒性。
+![科研工作台](public/product-intro/assets/research-hub.png)
 
-| 随访记录册 | 治疗与用药 |
+`03 科研分析` 内置万例级组合队列筛选（10 维 + CONSORT 实时纳排）、15 项零外部依赖的服务端统计与生信分析、5 套顶刊制图配色，浏览器内一站出 300 DPI 矢量图。
+
+| Kaplan-Meier 生存曲线 | 学术三线基线表 Table 1 |
 |---|---|
-| ![记录册](screenshots/readme/record-book.jpg) | ![治疗](screenshots/readme/treatment.jpg) |
+| ![KM](public/product-intro/assets/research-km.png) | ![Table1](public/product-intro/assets/research-table1.png) |
 
-### 检验曲线与科研数据
+其余实机图（Cox 森林图、PSA 瀑布、群体轨迹、Swimmer、桑基流向、标志物热图 / 小提琴、OncoPrint、病理-影像一致性、CTCAE 毒性谱、PCA 聚类、年度趋势质控）见产品介绍页「科研与生信」章节。
 
-PSA / 睾酮动态曲线带阈值参考线（去势 50 / 深度降酮 20 ng/dl），支持横向滚动查看长病程。
+### 自动计算与指南
 
-| PSA 与睾酮曲线 | 科研数据与导出 |
+| CSCO 2026 指南评估卡 | 诊疗路径拆分图 |
 |---|---|
-| ![PSA](screenshots/readme/psa-chart.jpg) | ![科研](screenshots/readme/research.jpg) |
+| ![CSCO](public/product-intro/assets/csco-full.jpg) | ![路径](public/product-intro/assets/pathway-fig1.jpg) |
+
+BCR / CRPC / 风险分层 / PSADT / CTCAE 5.0 / 随访到期全部由纯函数引擎计算，逐条给出依据与页码出处；指南方案库含 4 张流程图、286 个节点、30 个临床场景与 138 个方案选项。
 
 ### 临床摘要与移动端
 
-临床摘要按九个分区组织（疾病状态 / 当前治疗 / 就诊毒性 / 病理分子 / 结局 / 检验 / 随访 / 合并症 / 数据质量），各带编号与依据，可直接打印。
-
-![临床摘要](screenshots/readme/summary.jpg)
-
-移动端完整可用：窄屏下时间轴提供「整段疗程 / 放大细看」双视图。整段疗程把全程压到一屏，相邻短程药自动聚合成整块并标注段数，点按色块即可逐段查看药名、起止、剂量与备注；放大细看按真实时间密度逐段读药名，配「上一段 / 回到当前 / 下一段」翻页，不必无休止横滚。
-
-| 移动端登录 | 移动端总览 |
+| 临床摘要（九分区） | 移动端总览 |
 |---|---|
-| ![移动登录](screenshots/readme/mobile-login.jpg) | ![移动总览](screenshots/readme/mobile-overview.jpg) |
+| ![摘要](public/product-intro/assets/summary.jpg) | ![移动端](public/product-intro/assets/mobile-overview.jpg) |
+
+临床摘要按九个分区组织（疾病状态 / 当前治疗 / 就诊毒性 / 病理分子 / 结局 / 检验 / 随访 / 合并症 / 数据质量），各带编号与依据，可直接打印。移动端完整可用，窄屏下时间轴提供「整段疗程 / 放大细看」双视图。
 
 ### 产品介绍页
 
-登录页的「了解产品」按钮打开内置产品介绍页（`public/product-intro/index.html`），黑色苹果官网风格、滚动驱动动画，逐段演示：
+登录页「了解产品」按钮打开 `public/product-intro/index.html`（v2.1 深色长页），七个章节逐段演示：
 
-- **数据展示**：总览待办 / 科研就绪度 / 队列表格轮播，工作台五页签整图浏览，用药时间轴，PSA 与睾酮双曲线；
-- **数据录入**：新增患者 / 登记就诊 / AI 病历登记三种方式，AI 登记五阶段演示台（版面解析 → 字段抽取 → 冲突检测 → 医生审核 → 校验入库）；
-- **自动计算**：BCR / CRPC / 风险分层 / PSADT / 随访到期等判定卡片与 nmCRPC 判定引擎演示；
-- **方案推荐**：CSCO 2026 指南方案库场景切换演示、诊疗路径四图总览与完整评估卡放大查看。
+- **总览** —— 六类待办、科研就绪度、队列表格
+- **临床时序图** —— 四轨同轴原理与实时交互演示（模拟病例 2020–2026）
+- **科研与生信** —— 顶刊主题切换、八大分析实机图鉴、15 模块清单
+- **智能录入** —— 新增患者 / 登记就诊 / AI 多图登记 / CSV 导入，五阶段演示台
+- **自动计算** —— BCR、CRPC、风险分层、PSADT、CTCAE、随访到期，nmCRPC 缺睾酮拦截演示
+- **指南方案** —— 场景切换与四张流程图
+- **万例部署** —— 派生索引、Worker 导出、RBAC、一键启动
 
-介绍页为纯前端单文件 + 本地截图素材，不含真实患者数据，可独立打开。
+介绍页为纯前端单文件 + 本地截图素材（`public/product-intro/assets/`），不含真实患者数据，可独立打开。
 
 ## 3. 功能
 
@@ -144,13 +148,24 @@ PSA / 睾酮动态曲线带阈值参考线（去势 50 / 深度降酮 20 ng/dl�
 - 诊疗时间轴：治疗段、检验、影像、事件统一视图；手术、化疗周期、给药与不良事件自动镜像为节点，删除时同步清理
 - 药物特异性监测：按在用药物毒性谱生成应查项目与频次，三态勾选
 
+**科研分析与生信绘图（15 个模块，全部内置纯数学引擎，不依赖 R / Python）**
+
+- **生存与风险建模**：Kaplan-Meier（OS / CSS / BCR-FS / CRPC-FS / MFS 五终点，8 维分组，Greenwood 95% CI、Exact Log-Rank、Number at Risk）、Cox 单/多因素 + C-index + 亚组森林图、Aalen-Johansen 竞争风险 CIF、ROC/AUC + 校准/Brier + DCA + 列线图
+- **疗效与治疗轨迹**：PSA 瀑布图（药物/方案下拉筛选 + PSA50 / PSA90 达标率）、纵向群体轨迹（中位数 + IQR 带 + Spider）、多线治疗 Swimmer、诊疗流向桑基图
+- **标志物与多组学**：Spearman 热图 + Kruskal-Wallis、分子 / IHC OncoPrint（变异频率 + 共现互斥 Log2-OR）、病理-影像一致性（加权 Kappa）与转移 UpSet
+- **安全性与无监督分型**：CTCAE 毒性谱 + 方案×毒性热图 + 剂量强度、PCA（Jacobi 特征分解）+ K-Means++ 聚类与亚群生存验证
+- **流行病学与基线质控**：年度分期 / 治疗迁移、12 域多模态完备性、学术三线 Table 1（SMD + 检验，一键复制 / CSV）
+- **顶刊制图**：Nature / Cell / Science / NEJM / Lancet Oncology 五套配色与排版规范（L 型细黑轴、外向刻度、斜体统计量、色盲安全色板），矢量 SVG（Illustrator 可编辑）+ 300 DPI PNG
+- **队列筛选**：10 维组合筛选 + CONSORT 实时纳排计数 + 脱敏子队列 ZIP 导出（`STUDY-xxxx`）
+
 **科研与数据治理**
 
 - 队列统计：可按治疗方式、分期、Gleason、随访状态等维度切片
 - 科研就绪度：六层（核心四层 基线 / 病理 / 治疗 / 随访 + 样本 / 分子）完整度逐患者可见
-- 导出：tidy CSV（分析就绪）+ ZIP 打包；全库 JSON 备份与恢复（v13 格式，含治疗段等全部结构化对象）
+- 物化派生索引：`patient_derived_index` 同构运行临床判定纯函数，万例级分页 / 筛选 / 科研切片毫秒级响应（30 并发压测）
+- 导出：26 张 tidy CSV（含 `analysis_wide.csv`，附 PSADT / CSS）+ ZIP 打包，独立 Worker 线程非阻塞；全库 JSON 备份与恢复（v13 格式，含治疗段等全部结构化对象）
 - 审计日志：登录、数据变更、导出行为留痕
-- 权限：`admin` 可见全部患者；普通医生仅可见自己创建的患者
+- 权限：`admin` / `researcher` / 普通医生三角色隔离；软删除与乐观锁防误删覆盖
 
 **指南知识库**
 
@@ -166,7 +181,8 @@ PSA / 睾酮动态曲线带阈值参考线（去势 50 / 深度降酮 20 ng/dl�
 
 **产品介绍页**
 
-- 登录页「了解产品」按钮 → `public/product-intro/index.html`，滚动动画演示展示 / 录入 / 计算 / 方案推荐
+- 登录页「了解产品」按钮 → `public/product-intro/index.html`（v2.1 深色长页，七个章节）
+- 含时序图实时交互演示、AI 登记五阶段演示台、nmCRPC 缺睾酮拦截演示、顶刊主题切换与四张指南流程图
 - 纯前端单文件 + 本地截图素材（`public/product-intro/assets/`），不依赖外部图床，不含真实患者数据
 
 ## 4. 技术栈
@@ -180,6 +196,10 @@ PSA / 睾酮动态曲线带阈值参考线（去势 50 / 深度降酮 20 ng/dl�
 | 上传 | multer | 病历/报告文件存 `uploads/` |
 | 前端 | 原生 HTML/CSS/JS | **无构建步骤**，`public/` 直接静态托管 |
 | 主题 | 分层 CSS + 纯装饰 JS | 美术层与业务层解耦，可整体替换 |
+| 统计引擎 | 自研纯数学实现（`lib/research-analytics.mjs`、`lib/bioinfo-analytics.mjs`） | KM / Cox / 竞争风险 / ROC / PCA / 假设检验等，不依赖 R / Python |
+| 科研可视化 | `charts-cockpit.js` + `pub-theme.js` + `research-lab.js` + `research-bioinfo.js` | 原生 SVG 手绘，出版级主题与 300 DPI 导出 |
+| 派生索引 | `lib/derived-index.mjs` | 物化 `patient_derived_index`，万例级列表 / 筛选 / 统计毫秒响应 |
+| 导出 | `lib/export-worker.mjs`（Worker 线程） | 26 张 tidy CSV + ZIP，防阻塞 |
 | AI | DashScope OpenAI 兼容接口 | 可替换为任意兼容服务 |
 
 设计取舍：单机单进程 + SQLite，是为了让一个科室在一台普通服务器上就能跑起来；如果你要做多中心，建议把数据层换成 PostgreSQL 并前置对象存储。
@@ -264,19 +284,28 @@ npm run dev     # node --watch，改完自动重启
 │   ├── ai-client.mjs         # DashScope 调用、重试、离线模式
 │   ├── ai-intake.mjs         # AI 登记流水线
 │   ├── ai-prompt.mjs         # 提示词与药品分类
+│   ├── derived-index.mjs     # 物化派生索引（万例级列表/筛选）
+│   ├── export-worker.mjs     # Worker 线程非阻塞 CSV/ZIP 导出
+│   ├── research-analytics.mjs# 生存/Cox/竞争风险/瀑布/桑基/Table1
+│   ├── bioinfo-analytics.mjs # 热图/OncoPrint/PCA/CTCAE 毒性谱
 │   ├── guideline-catalog.mjs # 指南节点/模板/合并症目录
 │   ├── lab-catalog.mjs       # 检验项目字典与单位换算
 │   └── visit-rules.mjs       # 访视、治疗段、不良事件的校验规则
 ├── public/                   # 无构建前端
-│   ├── index.html            # 主界面（总览/患者/用户管理）
+│   ├── index.html            # 主界面（总览/患者/科研/用户管理）
 │   ├── workspace.js          # 患者工作台（读优先，8 个页签）
 │   ├── clinical-core.js      # 临床计算（BCR、CRPC、风险分层、PSA 动力学）
 │   ├── record-core.js        # 记录册逻辑
 │   ├── cohort-core.js        # 队列统计
 │   ├── export-core.js        # CSV / ZIP 导出
+│   ├── charts-cockpit.js     # 全景同轴临床时序图
+│   ├── pub-theme.js          # 出版级 SVG 主题（Nature/Cell/Science/NEJM/Lancet）
+│   ├── research-lab.js       # 科研分析工作台（15 模块）
+│   ├── research-bioinfo.js   # 生信绘图（OncoPrint/列线图/UpSet/PCA）
 │   ├── workbench-labels.js   # 字段中文标签字典
 │   ├── ai-intake-ui.js       # AI 登记审核界面
 │   ├── construct.css         # 松绿构成主题层（纯美术，可整体移除）
+│   ├── viz-upgrade.css       # 科研/时序图视觉升级层
 │   ├── construct.js          # 装饰层（aria-hidden 节点，不改业务 DOM）
 │   ├── guideline-pathway.html# 指南路径图独立页
 │   └── product-intro/        # 产品介绍页（登录页「了解产品」入口）
@@ -285,10 +314,11 @@ npm run dev     # node --watch，改完自动重启
 ├── scripts/
 │   ├── generate-test-cohort.py  # 基础演示队列生成
 │   ├── enrich-cohort.py         # 高密度演示队列生成
+│   ├── seed-medications.mjs     # 演示用药与合并症记录
 │   ├── test-*.mjs               # 单测与集成测试
 │   └── check-frontend.mjs       # 前端轻量自检
 ├── docs/                     # 架构与数据字典
-├── screenshots/readme/       # 本文档使用的界面截图（测试数据）
+├── screenshots/readme/       # 早期版本截图（当前 README 主要引用 product-intro/assets）
 └── data/  uploads/           # 运行时数据（已 gitignore）
 ```
 
@@ -304,15 +334,17 @@ npm run dev     # node --watch，改完自动重启
 npm test
 ```
 
-**102 项单测 + 4 个集成脚本**，覆盖：
+**114 项单测 + 8 项集成回归**，覆盖：
 
 - `test-clinical-logic.mjs`：BCR、CRPC、危险分层、PSA 动力学、去势判定、骨髓抑制分级
+- `test-research-analytics.mjs`：KM / Cox / 竞争风险 / 瀑布 / 桑基 / Table 1 数学精确度
 - `test-visit-rules.mjs`：访视 / 治疗段 / 不良事件校验与分级
 - `test-record-core.mjs` / `test-cohort-core.mjs` / `test-export-core.mjs`：记录册、队列统计、CSV/ZIP 导出
 - `test-guideline-catalog.mjs`：指南目录完整性（4 张图 / 286 节点）
 - `test-ai-warnings.mjs`、`test-ai-intake-fixes.mjs`：AI 登记告警与离线链路
 - `test-ai-new-patient.mjs`、`test-ai-hardening.mjs`：AI 新增患者与内网部署加固回归
 - `test-structured-api.mjs`：结构化接口端到端
+- `test-batch1–4.mjs`：安全 / 主题闭环 / 图表与软删除 / 分页聚合与 RBAC 四组端到端回归
 
 前端还有轻量自检：
 
@@ -372,9 +404,11 @@ A single-disease follow-up and research database for prostate cancer, built with
 
 It covers the full care pathway: baseline staging and pathology, radical prostatectomy / radiotherapy / ADT and later-line therapy, structured follow-up visits with reminders, PSA and testosterone kinetics, BCR / persistence / CRPC / metastasis determination, medication timelines by treatment class, drug-specific toxicity monitoring, cohort statistics, research-readiness scoring, tidy CSV export and JSON backup, audit logging, role-based access, and an optional LLM-based clinical-note intake pipeline with a fully offline mock mode.
 
+On top of that sits a research layer: a **panoramic aligned clinical timeline** (PSA with log-scale PSADT fit, testosterone castration bands, nine medication lanes, pathology / imaging / outcome / G3+ toxicity markers), a **15-module research & bioinformatics workbench** (KM / Cox / competing risks / ROC-DCA-nomogram / waterfall / trajectory / swimmer / Sankey / biomarker heatmaps / OncoPrint / pathology-imaging agreement / CTCAE toxicity / PCA clustering / annual QC / Table 1) computed by a built-in pure-math engine with **no R or Python dependency**, and **five journal publication themes** (Nature / Cell / Science / NEJM / Lancet Oncology) exporting editable SVG and 300 DPI PNG.
+
 The UI follows a "pine-green constructivist" visual language — Swiss grid order crossed with constructivist colour blocks: hard right angles, flat primaries, numbered indices and a visible baseline grid. The theme layer (`construct.css` / `construct.js`) is fully decoupled from business logic and can be removed without affecting any feature.
 
-A built-in **product tour** (`public/product-intro/index.html`, opened via the "了解产品" button on the login page) presents the database Apple-style with scroll-driven animations: data display, three intake paths (including a five-stage AI-intake demo), automated clinical computation, and CSCO 2026 guideline-based regimen recommendation. It is a self-contained frontend page with local screenshot assets (synthetic data only). AI intake accepts up to 32 images per session and automatically batches recognition beyond 8 images per model call, merging results for a single review.
+A built-in **product tour** (`public/product-intro/index.html`, opened via the "了解产品" button on the login page) is a v2.1 long-form dark landing page in seven chapters — overview, clinical timeline, research & bioinformatics, intake, automated computation, guideline pathways and deployment — with a live timeline demo, a five-stage AI-intake walkthrough, an nmCRPC "missing testosterone" interception demo and switchable journal themes. It is a self-contained frontend page with local screenshot assets (synthetic data only). AI intake accepts up to 32 images per session and automatically batches recognition beyond 8 images per model call, merging results for a single review.
 
 Three-state semantics run through the whole schema: `NULL` = not assessed, `0` = assessed negative, `1` = positive. "Not assessed" is never counted as negative.
 
