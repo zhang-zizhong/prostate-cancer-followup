@@ -9,7 +9,7 @@
 [![Research](https://img.shields.io/badge/research-15%20modules-2A4E86.svg)](#3-功能)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-![总览](public/product-intro/assets/overview-home.png)
+![总览](public/product-intro/assets/overview-home.webp)
 
 > **产品介绍页**：登录页「了解产品」按钮可打开内置的产品介绍页（`public/product-intro/index.html`，v2.1 深色长页），逐章演示临床时序图、科研与生信、智能录入、自动计算与指南方案；含时序图实时交互演示、AI 登记五阶段演示台与 nmCRPC 缺睾酮拦截演示。所有截图均为构造的模拟数据，素材随仓库本地提供，不依赖外部图床。
 
@@ -59,19 +59,19 @@
 
 ### 登录与总览
 
-![总览](public/product-intro/assets/overview-home.png)
+![总览](public/product-intro/assets/overview-home.webp)
 
 总览页把「今日工作台」放在最前：随访到期、睾酮未达去势、CRPC 待判定、M1 未细分、数据待补、核心字段缺失六类待办按当日实时聚合，点击任意卡片直接定位患者名单；下方是队列构成、科研就绪度与可横向比对的队列表格。
 
 ### 患者工作台
 
-![患者工作台](public/product-intro/assets/hero-workspace.png)
+![患者工作台](public/product-intro/assets/hero-workspace.webp)
 
 左侧患者列表按预警四色铺底（绿=稳定 / 黄=需关注 / 红=紧急预警 / 灰=已终止随访），支持搜索、排序与分页；右侧是读优先的工作台：先看结论（疾病 / 风险 / 去势 / 随访四宫格 + 一句话摘要），再看记录，按需登记。
 
 ### 全景同轴临床时序图
 
-![全景同轴临床时序图](public/product-intro/assets/cockpit-pc140.png)
+![全景同轴临床时序图](public/product-intro/assets/cockpit-pc140.webp)
 
 四轨严格同轴，长病程多线演进一眼看清：
 
@@ -84,19 +84,19 @@
 
 ### MDT 一页纸
 
-![MDT 一页纸](public/product-intro/assets/mdt-onepage.png)
+![MDT 一页纸](public/product-intro/assets/mdt-onepage.webp)
 
 工作台右上角一键弹出：自动汇总疾病状态、CSCO 风险、去势水平、PSADT / Nadir、ECOG / Charlson 与完整时序图，可直接投屏讨论或打印存 PDF。
 
 ### 科研分析与生信绘图
 
-![科研工作台](public/product-intro/assets/research-hub.png)
+![科研工作台](public/product-intro/assets/research-hub.webp)
 
 `03 科研分析` 内置万例级组合队列筛选（10 维 + CONSORT 实时纳排）、15 项零外部依赖的服务端统计与生信分析、5 套顶刊制图配色，浏览器内一站出 300 DPI 矢量图。
 
 | Kaplan-Meier 生存曲线 | 学术三线基线表 Table 1 |
 |---|---|
-| ![KM](public/product-intro/assets/research-km.png) | ![Table1](public/product-intro/assets/research-table1.png) |
+| ![KM](public/product-intro/assets/research-km.webp) | ![Table1](public/product-intro/assets/research-table1.webp) |
 
 其余实机图（Cox 森林图、PSA 瀑布、群体轨迹、Swimmer、桑基流向、标志物热图 / 小提琴、OncoPrint、病理-影像一致性、CTCAE 毒性谱、PCA 聚类、年度趋势质控）见产品介绍页「科研与生信」章节。
 
@@ -104,7 +104,7 @@
 
 | CSCO 2026 指南评估卡 | 诊疗路径拆分图 |
 |---|---|
-| ![CSCO](public/product-intro/assets/csco-full.jpg) | ![路径](public/product-intro/assets/pathway-fig1.jpg) |
+| ![CSCO](public/product-intro/assets/csco-full.webp) | ![路径](public/product-intro/assets/pathway-fig1.webp) |
 
 BCR / CRPC / 风险分层 / PSADT / CTCAE 5.0 / 随访到期全部由纯函数引擎计算，逐条给出依据与页码出处；指南方案库含 4 张流程图、286 个节点、30 个临床场景与 138 个方案选项。
 
@@ -112,7 +112,7 @@ BCR / CRPC / 风险分层 / PSADT / CTCAE 5.0 / 随访到期全部由纯函数�
 
 | 临床摘要（九分区） | 移动端总览 |
 |---|---|
-| ![摘要](public/product-intro/assets/summary.jpg) | ![移动端](public/product-intro/assets/mobile-overview.jpg) |
+| ![摘要](public/product-intro/assets/summary.webp) | ![移动端](public/product-intro/assets/mobile-overview.webp) |
 
 临床摘要按九个分区组织（疾病状态 / 当前治疗 / 就诊毒性 / 病理分子 / 结局 / 检验 / 随访 / 合并症 / 数据质量），各带编号与依据，可直接打印。移动端完整可用，窄屏下时间轴提供「整段疗程 / 放大细看」双视图。
 
