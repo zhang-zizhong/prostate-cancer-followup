@@ -135,7 +135,8 @@ h1,h2,h3,h4{font-weight:700;letter-spacing:-.02em;line-height:1.1}
 .sv-viewport:active{cursor:grabbing}
 .sv-track{display:flex;transition:transform .55s var(--ease-out);will-change:transform}
 .sv-slide{flex:0 0 100%;min-width:0;display:flex;align-items:center;justify-content:center}
-.sv-img{width:100%;height:auto;aspect-ratio:auto;object-fit:contain;user-select:none;-webkit-user-drag:none}
+/* 比 .frame img 更高优先级：轮播图按自身比例完整显示，不再被 height:100%+cover 放大裁切 */
+.scrolly-visual .frame .sv-img{display:block;width:100%;height:auto;aspect-ratio:auto;object-fit:contain;object-position:center;user-select:none;-webkit-user-drag:none}
 .sv-dots{display:flex;gap:6px;justify-content:center;margin-top:14px}
 .sv-dots button{width:26px;height:26px;border-radius:50%;display:grid;place-items:center}
 .sv-dots button i{width:7px;height:7px;border-radius:50%;background:var(--line2);transition:background .35s,transform .35s;display:block}
@@ -611,7 +612,7 @@ h1,h2,h3,h4{font-weight:700;letter-spacing:-.02em;line-height:1.1}
             <div class="sv-viewport" id="svViewport">
               <div class="sv-track" id="svTrack">
                 <div class="sv-slide"><img class="sv-img" data-step="0" data-image="assets/overview-home.webp" alt="总览首屏：今日工作台六类待办、十格 KPI 构成与临床构成环形图"></div>
-                <div class="sv-slide"><img class="sv-img" data-step="1" data-image="assets/readiness.webp" alt="科研就绪度：治疗暴露、治疗线数与样本分子可分析性"></div>
+                <div class="sv-slide"><img class="sv-img" data-step="1" data-image="assets/readiness.webp" alt="科研就绪度：六层字段逐患者量化（基线/病理/治疗/随访/样本/分子），上方为治疗线数与样本、分子检测覆盖率"></div>
                 <div class="sv-slide"><img class="sv-img" data-step="2" data-image="assets/cohort-table.webp" alt="队列表格：按风险着色的患者横向比对视图"></div>
               </div>
             </div>
