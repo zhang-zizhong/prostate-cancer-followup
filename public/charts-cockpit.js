@@ -760,91 +760,891 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   }
 
-  /* ========== 检验 Sparkline 矩阵（骨髓/肝功骨代谢/肾功代谢 + CTCAE 色标） ========== */
-  const LAB_GROUPS = [
-    {
-      title: '骨髓功能', items: [
-        { code: 'HB', label: '血红蛋白', unit: 'g/L', lo: 120, hi: 175, grade: v => v >= 120 ? 0 : v >= 100 ? 1 : v >= 80 ? 2 : 3 },
-        { code: 'ANC', label: '中性粒细胞', unit: '×10⁹/L', lo: 2.0, hi: 7.0, grade: v => v >= 2.0 ? 0 : v >= 1.5 ? 1 : v >= 1.0 ? 2 : v >= 0.5 ? 3 : 4 },
-        { code: 'WBC', label: '白细胞', unit: '×10⁹/L', lo: 4.0, hi: 10.0, grade: v => v >= 4.0 ? 0 : v >= 3.0 ? 1 : v >= 2.0 ? 2 : v >= 1.0 ? 3 : 4 },
-        { code: 'PLT', label: '血小板', unit: '×10⁹/L', lo: 100, hi: 300, grade: v => v >= 100 ? 0 : v >= 75 ? 1 : v >= 50 ? 2 : v >= 25 ? 3 : 4 }
-      ]
-    },
-    {
-      title: '肝功与骨转移代谢', items: [
-        { code: 'ALT', label: 'ALT', unit: 'U/L', lo: 0, hi: 40, grade: v => v <= 40 ? 0 : v <= 120 ? 1 : v <= 200 ? 2 : v <= 800 ? 3 : 4 },
-        { code: 'AST', label: 'AST', unit: 'U/L', lo: 0, hi: 40, grade: v => v <= 40 ? 0 : v <= 120 ? 1 : v <= 200 ? 2 : v <= 800 ? 3 : 4 },
-        { code: 'TBIL', label: '总胆红素', unit: 'μmol/L', lo: 0, hi: 21, grade: v => v <= 21 ? 0 : v <= 31.5 ? 1 : v <= 63 ? 2 : v <= 210 ? 3 : 4 },
-        { code: 'ALP', label: 'ALP 碱性磷酸酶', unit: 'U/L', lo: 40, hi: 130 },
-        { code: 'LDH', label: 'LDH 乳酸脱氢酶', unit: 'U/L', lo: 120, hi: 250 }
-      ]
-    },
-    {
-      title: '肾功与代谢', items: [
-        { code: 'CREAT', label: '血肌酐', unit: 'μmol/L', lo: 53, hi: 106, grade: v => v <= 106 ? 0 : v <= 159 ? 1 : v <= 318 ? 2 : v <= 636 ? 3 : 4 },
-        { code: 'EGFR', label: 'eGFR', unit: 'mL/min', lo: 60, hi: 130, grade: v => v >= 60 ? 0 : v >= 45 ? 1 : v >= 30 ? 2 : v >= 15 ? 3 : 4 },
-        { code: 'CA', label: '血钙', unit: 'mmol/L', lo: 2.1, hi: 2.55 },
-        { code: 'GLU', label: '空腹血糖', unit: 'mmol/L', lo: 3.9, hi: 6.1 }
-      ]
-    }
-  ];
+  /* ========== 化验趋势总览（全部化验项目 · 分类 · 搜索 · 悬停读数） ==========
+     数据只有一个来源：patient.labValues（结构化化验行）。
+       - ≥2 次数值  → 折线趋势（小卡 Sparkline；点开大图，十字准星悬停显示日期与数值）
+       - 仅 1 次数值 → 单值范围图（数值落在参考区间的位置），不硬画一条没有走势的线
+       - 无数值（定性/文本结果）→ 结果时间线 + 结果分布
+     参考区间优先取该条记录自带的 refRange（检验科报告），缺失时回退到内置通用区间。
+     图形只用于展示，不改变任何临床判定口径。 */
 
-  function sparkSvg(vals, lo, hi, color) {
-    const w = 128, h = 34, p = 4;
-    if (!vals.length) return `<svg width="${w}" height="${h}"><line x1="0" y1="${h / 2}" x2="${w}" y2="${h / 2}" stroke="#e3ece8" stroke-dasharray="2,2"/></svg>`;
-    const all = vals.concat(lo != null ? [lo] : [], hi != null ? [hi] : []);
-    const min = Math.min(...all) * 0.92;
-    const max = Math.max(...all) * 1.08 || 1;
-    const yOf = v => p + (1 - (v - min) / Math.max(0.001, max - min)) * (h - p * 2);
-    let band = '';
-    if (lo != null && hi != null) {
-      const yHi = yOf(hi), yLo = yOf(lo);
-      band = `<rect x="0" y="${yHi.toFixed(1)}" width="${w}" height="${Math.max(1, yLo - yHi).toFixed(1)}" fill="#00875A" opacity="0.1"/>`;
+  const LAB_META = {
+    HB:   { label: '血红蛋白', unit: 'g/L', lo: 120, hi: 175, grade: v => v >= 120 ? 0 : v >= 100 ? 1 : v >= 80 ? 2 : 3 },
+    ANC:  { label: '中性粒细胞', unit: '×10⁹/L', lo: 2.0, hi: 7.0, grade: v => v >= 2.0 ? 0 : v >= 1.5 ? 1 : v >= 1.0 ? 2 : v >= 0.5 ? 3 : 4 },
+    WBC:  { label: '白细胞', unit: '×10⁹/L', lo: 4.0, hi: 10.0, grade: v => v >= 4.0 ? 0 : v >= 3.0 ? 1 : v >= 2.0 ? 2 : v >= 1.0 ? 3 : 4 },
+    PLT:  { label: '血小板', unit: '×10⁹/L', lo: 100, hi: 300, grade: v => v >= 100 ? 0 : v >= 75 ? 1 : v >= 50 ? 2 : v >= 25 ? 3 : 4 },
+    ALT:  { label: 'ALT', unit: 'U/L', lo: 0, hi: 40, grade: v => v <= 40 ? 0 : v <= 120 ? 1 : v <= 200 ? 2 : v <= 800 ? 3 : 4 },
+    AST:  { label: 'AST', unit: 'U/L', lo: 0, hi: 40, grade: v => v <= 40 ? 0 : v <= 120 ? 1 : v <= 200 ? 2 : v <= 800 ? 3 : 4 },
+    TBIL: { label: '总胆红素', unit: 'μmol/L', lo: 0, hi: 21, grade: v => v <= 21 ? 0 : v <= 31.5 ? 1 : v <= 63 ? 2 : v <= 210 ? 3 : 4 },
+    ALP:  { label: 'ALP 碱性磷酸酶', unit: 'U/L' },
+    LDH:  { label: 'LDH 乳酸脱氢酶', unit: 'U/L' },
+    CREAT:{ label: '血肌酐', unit: 'μmol/L', lo: 53, hi: 106 },
+    EGFR: { label: 'eGFR', unit: 'mL/min/1.73m²' },
+    CA:   { label: '血钙', unit: 'mmol/L', lo: 2.1, hi: 2.55 },
+    GLU:  { label: '空腹血糖', unit: 'mmol/L', lo: 3.9, hi: 6.1 },
+    ALB:  { label: '白蛋白', unit: 'g/L' },
+    GGT:  { label: 'GGT', unit: 'U/L' },
+    K:    { label: '血钾', unit: 'mmol/L' },
+    NA:   { label: '血钠', unit: 'mmol/L' },
+    UREA: { label: '尿素', unit: 'mmol/L' },
+    TC:   { label: '总胆固醇', unit: 'mmol/L' },
+    TG:   { label: '甘油三酯', unit: 'mmol/L' },
+    HDL:  { label: '高密度脂蛋白', unit: 'mmol/L' },
+    LDL:  { label: '低密度脂蛋白', unit: 'mmol/L' },
+    CEA:  { label: 'CEA', unit: 'ng/mL' },
+    CGA:  { label: 'CGA', unit: 'ng/mL' },
+    NSE:  { label: 'NSE', unit: 'ng/mL' },
+    CTC:  { label: 'CTC', unit: '个/7.5mL' }
+  };
+  Object.keys(LAB_META).forEach(k => { LAB_META[k].code = k; });
+
+  /* 分类摆放（按临床习惯排序；未收录项目进「其他化验」） */
+  const LAB_CATEGORIES = [
+    { key: 'cbc',       title: '血常规',           codes: ['HB', 'WBC', 'ANC', 'PLT'] },
+    { key: 'liver',     title: '肝功能',           codes: ['ALT', 'AST', 'ALB', 'TBIL', 'GGT'] },
+    { key: 'renal',     title: '肾功能与电解质',   codes: ['CREAT', 'UREA', 'EGFR', 'CA', 'K', 'NA'] },
+    { key: 'metabolic', title: '血糖与血脂',       codes: ['GLU', 'TC', 'TG', 'HDL', 'LDL'] },
+    { key: 'bone',      title: '骨转移与肿瘤负荷', codes: ['ALP', 'LDH'] },
+    { key: 'tumor',     title: '肿瘤标志物',       codes: ['CEA', 'CGA', 'NSE', 'CTC'] },
+    { key: 'other',     title: '其他化验',         codes: [] }
+  ];
+  const LAB_CAT_TITLE = {};
+  const LAB_CAT_ORDER = {};
+  LAB_CATEGORIES.forEach((c, i) => { LAB_CAT_TITLE[c.key] = c.title; LAB_CAT_ORDER[c.key] = i; });
+  const LAB_CAT_OF = (() => {
+    const m = {};
+    LAB_CATEGORIES.forEach(c => c.codes.forEach(code => { m[code] = c.key; }));
+    return m;
+  })();
+
+  /* 化验代码归一：历史数据、AI 采用、不同实验室导入可能写成 Cr/HGB/血肌酐 等，
+     不归一就会出现「有数据但没出图」。只影响展示分组，不改库里的原始代码。 */
+  const LAB_CODE_ALIAS = {
+    CR: 'CREAT', SCR: 'CREAT', CREA: 'CREAT', CREATININE: 'CREAT',
+    HGB: 'HB', HEMOGLOBIN: 'HB',
+    NEUT: 'ANC', NEUTROPHIL: 'ANC',
+    LEU: 'WBC',
+    GPT: 'ALT', SGPT: 'ALT',
+    GOT: 'AST', SGOT: 'AST',
+    BILI: 'TBIL', TBL: 'TBIL',
+    AKP: 'ALP',
+    GFR: 'EGFR',
+    BUN: 'UREA',
+    CHOL: 'TC', CHOLESTEROL: 'TC',
+    TRIG: 'TG',
+    GLU_F: 'GLU', FPG: 'GLU', FBG: 'GLU'
+  };
+  const LAB_LABEL_ALIAS = {
+    '肌酐': 'CREAT', '血肌酐': 'CREAT',
+    '血红蛋白': 'HB', '血色素': 'HB',
+    '白细胞': 'WBC', '白细胞计数': 'WBC',
+    '中性粒细胞': 'ANC', '中性粒细胞绝对计数': 'ANC', '中性粒细胞绝对值': 'ANC', '中性粒细胞计数': 'ANC',
+    '血小板': 'PLT', '血小板计数': 'PLT',
+    '谷丙转氨酶': 'ALT', '丙氨酸氨基转移酶': 'ALT',
+    '谷草转氨酶': 'AST', '天门冬氨酸氨基转移酶': 'AST',
+    '总胆红素': 'TBIL', '胆红素': 'TBIL',
+    '碱性磷酸酶': 'ALP',
+    '乳酸脱氢酶': 'LDH',
+    '肾小球滤过率': 'EGFR', '估算肾小球滤过率': 'EGFR',
+    '血钙': 'CA', '钙': 'CA',
+    '血糖': 'GLU', '空腹血糖': 'GLU',
+    '白蛋白': 'ALB',
+    'γ-谷氨酰转肽酶': 'GGT', '谷氨酰转肽酶': 'GGT', 'γ-GT': 'GGT',
+    '血钾': 'K', '钾': 'K',
+    '血钠': 'NA', '钠': 'NA',
+    '尿素': 'UREA', '尿素氮': 'UREA',
+    '总胆固醇': 'TC', '胆固醇': 'TC',
+    '甘油三酯': 'TG',
+    '高密度脂蛋白': 'HDL', '高密度脂蛋白胆固醇': 'HDL', 'HDL-C': 'HDL',
+    '低密度脂蛋白': 'LDL', '低密度脂蛋白胆固醇': 'LDL', 'LDL-C': 'LDL',
+    '癌胚抗原': 'CEA',
+    '嗜铬粒蛋白A': 'CGA',
+    '神经元特异性烯醇化酶': 'NSE',
+    '循环肿瘤细胞': 'CTC'
+  };
+
+  let _labCanonSet = null;
+  function normLabCode(x) {
+    if (!_labCanonSet) {
+      _labCanonSet = new Set(Object.keys(LAB_META));
     }
-    const pts = vals.map((v, i) => [vals.length === 1 ? w / 2 : p + (i / (vals.length - 1)) * (w - p * 2), yOf(v), v]);
-    const d = pts.map((pt, i) => (i ? 'L' : 'M') + pt[0].toFixed(1) + ',' + pt[1].toFixed(1)).join(' ');
-    const dots = pts.map(([x, y, v]) => {
-      const abn = (lo != null && v < lo) || (hi != null && v > hi);
-      return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${abn ? 2.6 : 1.8}" fill="${abn ? '#A8443C' : color}"/>`;
-    }).join('');
-    return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${band}${pts.length > 1 ? `<path d="${d}" fill="none" stroke="${color}" stroke-width="1.6"/>` : ''}${dots}</svg>`;
+    const code = String((x && x.itemCode) || '').trim().toUpperCase();
+    if (code && _labCanonSet.has(code)) return code;
+    if (code && LAB_CODE_ALIAS[code]) return LAB_CODE_ALIAS[code];
+    const label = String((x && (x.item || x.itemLabel)) || '').trim();
+    if (label && LAB_LABEL_ALIAS[label]) return LAB_LABEL_ALIAS[label];
+    return code;
   }
 
-  function renderLabSparklines(p) {
+  function normUnit(u) {
+    const s = String(u == null ? '' : u).trim();
+    if (!s) return '';
+    const k = s.toLowerCase().replace(/\s+/g, '');
+    const fix = {
+      'umol/l': 'μmol/L', 'μmol/l': 'μmol/L',
+      '10^9/l': '×10⁹/L', '×10^9/l': '×10⁹/L', '10⁹/l': '×10⁹/L',
+      '10^12/l': '×10¹²/L',
+      'ml/min/1.73m2': 'mL/min/1.73m²',
+      'g/l': 'g/L', 'u/l': 'U/L', 'mmol/l': 'mmol/L', 'ng/ml': 'ng/mL', 'nmol/l': 'nmol/L', 'pg/ml': 'pg/mL'
+    };
+    return fix[k] || s;
+  }
+
+  /* 解析检验科参考区间：支持 "40-130"、">1.0"、"<5.2"、全角波浪线等写法 */
+  function parseRefRange(s) {
+    const t = String(s == null ? '' : s).trim().replace(/[～〜~–—]/g, '-').replace(/[，,；;]/g, ' ');
+    if (!t) return null;
+    let m = t.match(/^(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)$/);
+    if (m) {
+      const a = Number(m[1]), b = Number(m[2]);
+      return a <= b ? { lo: a, hi: b } : { lo: b, hi: a };
+    }
+    m = t.match(/^[<≤]\s*=?\s*(\d+(?:\.\d+)?)$/);
+    if (m) return { lo: null, hi: Number(m[1]) };
+    m = t.match(/^[>≥]\s*=?\s*(\d+(?:\.\d+)?)$/);
+    if (m) return { lo: Number(m[1]), hi: null };
+    return null;
+  }
+
+  function rangeText(r) {
+    if (!r) return '';
+    if (r.lo != null && r.hi != null) return r.lo + '–' + r.hi;
+    if (r.hi != null) return '≤' + r.hi;
+    if (r.lo != null) return '≥' + r.lo;
+    return '';
+  }
+
+  function fmtLabNum(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return '—';
+    const a = Math.abs(n);
+    const d = a >= 100 ? 0 : a >= 10 ? 1 : 2;
+    return String(Number(n.toFixed(d)));
+  }
+
+  function niceScale(lo, hi, count) {
+    if (!(hi > lo)) { const c = Number.isFinite(lo) ? lo : 0; lo = c - 1; hi = c + 1; }
+    const raw = (hi - lo) / count;
+    const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const norm = raw / mag;
+    const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
+    return { lo: Math.floor(lo / step) * step, hi: Math.ceil(hi / step) * step, step };
+  }
+
+  function decimalsOfStep(step) {
+    for (let d = 0; d <= 3; d++) {
+      const k = Math.pow(10, d);
+      if (Math.abs(step * k - Math.round(step * k)) < 1e-6) return d;
+    }
+    return 3;
+  }
+
+  function fmtAxis(v, dec) {
+    return Number(v).toFixed(dec);
+  }
+
+  function labTextOf(rec) {
+    if (!rec) return '—';
+    const v = rec.value;
+    if (v != null && Number.isFinite(Number(v))) return fmtLabNum(Number(v));
+    const parts = [rec.note, rec.flag].map(x => String(x == null ? '' : x).trim()).filter(Boolean);
+    return parts.length ? parts[0] : '已记录';
+  }
+
+  function parseJsonAttr(s) {
+    try {
+      const v = JSON.parse(s || '[]');
+      return Array.isArray(v) ? v : [];
+    } catch (e) { return []; }
+  }
+
+  /* ---------------- 数据整理：把 lab_values 变成「项目 → 分类 → 图」 ---------------- */
+  function buildLabSeries(p) {
     const labs = arr(p && p.labValues);
-    if (!labs.length) return '';
+    if (!labs.length) return [];
     const byCode = new Map();
     labs.forEach(x => {
-      const c = String(x.itemCode || '').toUpperCase();
-      if (!byCode.has(c)) byCode.set(c, []);
-      if (x.value != null && Number.isFinite(Number(x.value))) byCode.get(c).push(x);
+      const code = normLabCode(x);
+      if (!code) return;
+      let s = byCode.get(code);
+      if (!s) { s = { code, points: [] }; byCode.set(code, s); }
+      s.points.push(x);
     });
-    const sections = LAB_GROUPS.map(grp => {
-      const cards = grp.items.map(it => {
-        const list = (byCode.get(it.code) || []).slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
-        if (!list.length) return '';
-        const vals = list.slice(-12).map(x => Number(x.value));
-        const last = list[list.length - 1];
-        const prev = list.length > 1 ? Number(list[list.length - 2].value) : null;
-        const lv = Number(last.value);
-        const g = it.grade ? it.grade(lv) : null;
-        const abn = (it.lo != null && lv < it.lo) || (it.hi != null && lv > it.hi);
-        const delta = prev != null ? (lv > prev ? '↑' : lv < prev ? '↓' : '→') : '';
-        const gBadge = g != null && g > 0 ? `<span class="ck-g-badge g${g}">G${g}</span>` : '';
-        return `<div class="ck-spark-card${abn ? ' is-abn' : ''}">
-          <div class="ck-spark-top"><b>${esc(it.label)}</b>${gBadge}</div>
-          <div class="ck-spark-val"><strong>${lv}</strong> <span>${esc(last.unit || it.unit)} ${delta}</span></div>
-          ${sparkSvg(vals, it.lo, it.hi, abn ? '#A8443C' : '#00694B')}
-          <div class="ck-spark-meta">${esc(last.date)} · ${list.length}次 · 参考 ${it.lo}–${it.hi}</div>
-        </div>`;
-      }).filter(Boolean);
-      if (!cards.length) return '';
-      return `<div class="ck-lab-grp"><div class="ck-lab-grp-h">${esc(grp.title)}</div><div class="ck-spark-grid">${cards.join('')}</div></div>`;
-    }).filter(Boolean);
-    if (!sections.length) return '';
-    return `<section class="ws2-card"><div class="ws2-card-h">核心化验趋势与器官毒性（CTCAE 5.0）<span>绿带为参考范围 · 红点为超限</span></div>${sections.join('')}</section>`;
+    const out = [];
+    byCode.forEach(s => {
+      s.points.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || (Number(a.id) || 0) - (Number(b.id) || 0));
+      const meta = LAB_META[s.code] || null;
+      const num = [];
+      s.points.forEach(x => {
+        const v = Number(x.value);
+        if (x.value != null && Number.isFinite(v)) num.push({ rec: x, v });
+      });
+      const rawLabel = (() => {
+        for (let i = s.points.length - 1; i >= 0; i--) {
+          const l = String(s.points[i].item || s.points[i].itemLabel || '').trim();
+          if (l) return l;
+        }
+        return '';
+      })();
+      let ref = null;
+      for (let i = s.points.length - 1; i >= 0; i--) {
+        const r = parseRefRange(s.points[i].refRange);
+        if (r) { ref = r; break; }
+      }
+      if (!ref && meta && (meta.lo != null || meta.hi != null)) ref = { lo: meta.lo, hi: meta.hi };
+      const lastNum = num.length ? num[num.length - 1] : null;
+      const lastRec = lastNum ? lastNum.rec : (s.points[s.points.length - 1] || null);
+      const unitRaw = (lastNum && lastNum.rec.unit) || (lastRec && lastRec.unit) || (meta && meta.unit) || '';
+      out.push({
+        code: s.code,
+        label: (meta && meta.label) || rawLabel || s.code,
+        unit: normUnit(unitRaw),
+        meta,
+        points: s.points,
+        num,
+        lastNum,
+        lastRec,
+        ref,
+        kind: num.length >= 2 ? 'line' : num.length === 1 ? 'point' : 'text',
+        category: LAB_CAT_OF[s.code] || 'other'
+      });
+    });
+    out.sort((a, b) => {
+      const ca = LAB_CAT_ORDER[a.category], cb = LAB_CAT_ORDER[b.category];
+      if (ca !== cb) return ca - cb;
+      const codes = (LAB_CATEGORIES[ca] || { codes: [] }).codes;
+      const ia = codes.indexOf(a.code), ib = codes.indexOf(b.code);
+      if (ia >= 0 || ib >= 0) { if (ia < 0) return 1; if (ib < 0) return -1; return ia - ib; }
+      return String(a.label).localeCompare(String(b.label), 'zh-Hans-CN');
+    });
+    return out;
   }
 
+  function refOfRec(series, rec) {
+    const r = parseRefRange(rec && rec.refRange);
+    if (r) return r;
+    return series.ref || null;
+  }
+
+  function statusOf(series, rec, v) {
+    const r = refOfRec(series, rec);
+    if (r) {
+      if (r.lo != null && v < r.lo) return 'low';
+      if (r.hi != null && v > r.hi) return 'high';
+      return 'normal';
+    }
+    const flag = String((rec && rec.flag) || '').toUpperCase();
+    if (flag === 'H' || flag === 'HH' || flag === '高') return 'high';
+    if (flag === 'L' || flag === 'LL' || flag === '低') return 'low';
+    return 'normal';
+  }
+
+  function statusText(st) { return st === 'high' ? '偏高' : st === 'low' ? '偏低' : '正常'; }
+
+  function gradeOf(series, v) {
+    if (!series.meta || typeof series.meta.grade !== 'function') return null;
+    try {
+      const g = series.meta.grade(Number(v));
+      return g == null ? null : Number(g);
+    } catch (e) { return null; }
+  }
+
+  function refTextOf(series) {
+    for (let i = series.points.length - 1; i >= 0; i--) {
+      const raw = String(series.points[i].refRange || '').trim();
+      if (raw) return raw.replace(/-/g, '–');
+    }
+    return rangeText(series.ref);
+  }
+
+  function searchTextOf(series) {
+    const parts = [series.label, series.code, LAB_CAT_TITLE[series.category] || ''];
+    Object.keys(LAB_LABEL_ALIAS).forEach(k => { if (LAB_LABEL_ALIAS[k] === series.code) parts.push(k); });
+    Object.keys(LAB_CODE_ALIAS).forEach(k => { if (LAB_CODE_ALIAS[k] === series.code) parts.push(k); });
+    series.points.forEach(x => {
+      const l = String(x.item || x.itemLabel || '').trim();
+      if (l) parts.push(l);
+    });
+    return Array.from(new Set(parts.filter(Boolean))).join(' ').toLowerCase();
+  }
+
+  /* ---------------- 图元：折线火花线 / 单值范围条 / 定性结果分布 ---------------- */
+  function sparkLineSvg(values, series, w, h, withBand) {
+    const W = w || 128, H = h || 34, P = 4;
+    if (!values.length) return `<svg width="${W}" height="${H}"></svg>`;
+    let lo = Math.min.apply(null, values), hi = Math.max.apply(null, values);
+    const ref = series.ref;
+    if (ref && ref.lo != null) lo = Math.min(lo, ref.lo);
+    if (ref && ref.hi != null) hi = Math.max(hi, ref.hi);
+    const min = lo - (hi - lo) * 0.08 || lo * 0.92;
+    const max = hi + (hi - lo) * 0.08 || hi * 1.08;
+    const yOf = v => P + (1 - (v - min) / Math.max(0.0001, max - min)) * (H - P * 2);
+    const xOf = i => values.length === 1 ? W / 2 : P + (i / (values.length - 1)) * (W - P * 2);
+    let band = '';
+    if (withBand !== false && ref && ref.lo != null && ref.hi != null) {
+      const yHi = yOf(ref.hi), yLo = yOf(ref.lo);
+      band = `<rect x="0" y="${yHi.toFixed(1)}" width="${W}" height="${Math.max(1, yLo - yHi).toFixed(1)}" fill="#00875A" opacity="0.1"/>`;
+    }
+    const stLast = statusOf(series, series.num[series.num.length - 1].rec, values[values.length - 1]);
+    const lineColor = stLast === 'normal' ? '#00694B' : '#A8443C';
+    const pts = values.map((v, i) => [xOf(i), yOf(v), v]);
+    const d = pts.map((pt, i) => (i ? 'L' : 'M') + pt[0].toFixed(1) + ',' + pt[1].toFixed(1)).join(' ');
+    const dots = pts.map((pt, i) => {
+      const rec = series.num[series.num.length - values.length + i].rec;
+      const abn = statusOf(series, rec, pt[2]) !== 'normal';
+      return `<circle cx="${pt[0].toFixed(1)}" cy="${pt[1].toFixed(1)}" r="${abn ? 2.6 : 1.8}" fill="${abn ? '#A8443C' : lineColor}"/>`;
+    }).join('');
+    return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" class="ck-spark-svg-el">${band}${values.length > 1 ? `<path d="${d}" fill="none" stroke="${lineColor}" stroke-width="1.6"/>` : ''}${dots}</svg>`;
+  }
+
+  /* 单值范围图：数值在参考区间中的位置（横向轨道 + 参考带 + 位置标记） */
+  function bulletSvg(series, w, h, showLabels) {
+    const W = w || 128, H = h || 34;
+    const v = series.lastNum.v;
+    const ref = series.ref || {};
+    let lo = v, hi = v;
+    if (ref.lo != null) { lo = Math.min(lo, ref.lo); hi = Math.max(hi, ref.lo); }
+    if (ref.hi != null) { lo = Math.min(lo, ref.hi); hi = Math.max(hi, ref.hi); }
+    if (hi === lo) { lo = v * 0.85; hi = v * 1.15; if (hi === lo) { lo = 0; hi = v * 2 || 1; } }
+    const span = hi - lo;
+    lo -= span * 0.1; hi += span * 0.1;
+    const ML = showLabels ? 8 : 4, MR = showLabels ? 8 : 4;
+    const xOf = val => ML + ((val - lo) / Math.max(0.0001, hi - lo)) * (W - ML - MR);
+    const trackY = showLabels ? H * 0.52 : H / 2 - 4;
+    const trackH = showLabels ? 8 : 8;
+    let band = '';
+    if (ref.lo != null && ref.hi != null) {
+      band = `<rect x="${xOf(ref.lo).toFixed(1)}" y="${(trackY - trackH / 2).toFixed(1)}" width="${Math.max(1, xOf(ref.hi) - xOf(ref.lo)).toFixed(1)}" height="${trackH}" fill="#00875A" opacity="0.16"/>`;
+    } else if (ref.hi != null) {
+      band = `<line x1="${xOf(ref.hi).toFixed(1)}" y1="${(trackY - 8).toFixed(1)}" x2="${xOf(ref.hi).toFixed(1)}" y2="${(trackY + 8).toFixed(1)}" stroke="#00875A" stroke-width="1.2" stroke-dasharray="3,2"/>`;
+    } else if (ref.lo != null) {
+      band = `<line x1="${xOf(ref.lo).toFixed(1)}" y1="${(trackY - 8).toFixed(1)}" x2="${xOf(ref.lo).toFixed(1)}" y2="${(trackY + 8).toFixed(1)}" stroke="#00875A" stroke-width="1.2" stroke-dasharray="3,2"/>`;
+    }
+    const st = statusOf(series, series.lastNum.rec, v);
+    const color = st === 'normal' ? '#00694B' : '#A8443C';
+    const x = xOf(v);
+    let labels = '';
+    if (showLabels) {
+      labels = `<text x="${ML}" y="${H - 3}" font-size="9" fill="#8A948C" text-anchor="start">${fmtLabNum(lo)}</text>` +
+        `<text x="${W - MR}" y="${H - 3}" font-size="9" fill="#8A948C" text-anchor="end">${fmtLabNum(hi)}</text>`;
+    }
+    return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" class="ck-spark-svg-el">` +
+      `<line x1="${ML}" y1="${trackY}" x2="${W - MR}" y2="${trackY}" stroke="#DDE4DC" stroke-width="${trackH}" stroke-linecap="round"/>` +
+      band + labels +
+      `<line x1="${x.toFixed(1)}" y1="${(trackY - (showLabels ? 10 : 8)).toFixed(1)}" x2="${x.toFixed(1)}" y2="${(trackY + (showLabels ? 10 : 8)).toFixed(1)}" stroke="${color}" stroke-width="2.4"/>` +
+      `<circle cx="${x.toFixed(1)}" cy="${trackY}" r="4" fill="${color}" stroke="#fff" stroke-width="1.2"/>` +
+      `</svg>`;
+  }
+
+  const TEXT_PALETTE = ['#00694B', '#C9971F', '#A8443C', '#2A4E86', '#6B7A70', '#7A4F9A'];
+
+  function textDistribution(series) {
+    const map = new Map();
+    series.points.forEach(x => {
+      const t = labTextOf(x);
+      map.set(t, (map.get(t) || 0) + 1);
+    });
+    return Array.from(map.entries()).map(([text, count], i) => ({ text, count, color: TEXT_PALETTE[i % TEXT_PALETTE.length] }))
+      .sort((a, b) => b.count - a.count);
+  }
+
+  function textDistSvg(series, w, h) {
+    const W = w || 128, H = h || 30;
+    const dist = textDistribution(series);
+    const total = series.points.length || 1;
+    let x = 0;
+    const bars = dist.map(d => {
+      const bw = (d.count / total) * W;
+      const seg = `<rect x="${x.toFixed(1)}" y="${(H / 2 - 5).toFixed(1)}" width="${Math.max(1, bw - 1).toFixed(1)}" height="10" fill="${d.color}"/>`;
+      x += bw;
+      return seg;
+    }).join('');
+    return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" class="ck-spark-svg-el">${bars}</svg>`;
+  }
+
+  /* ---------------- 卡片 ---------------- */
+  function labCardHtml(s) {
+    const numCount = s.num.length;
+    const last = s.lastNum;
+    const prev = numCount > 1 ? s.num[numCount - 2] : null;
+    const st = last ? statusOf(s, last.rec, last.v) : '';
+    const g = last ? gradeOf(s, last.v) : null;
+    const abn = st === 'high' || st === 'low';
+    const delta = prev ? (last.v > prev.v ? '↑' : last.v < prev.v ? '↓' : '→') : '';
+    const gBadge = g != null && g > 0 ? `<span class="ck-g-badge g${g}">G${g}</span>` : '';
+    const codeEnc = encodeURIComponent(s.code).replace(/'/g, '%27');
+    const click = `if(window.Workspace&&Workspace.openLabTrend)Workspace.openLabTrend(decodeURIComponent('${codeEnc}'))`;
+    const keydown = `if((event.key==='Enter'||event.key===' ')){event.preventDefault();${click}}`;
+    const search = esc(searchTextOf(s));
+    const refTxt = refTextOf(s);
+    const refLine = refTxt ? `参考 ${esc(refTxt)}` : '参考未设置';
+    const openAttr = `class="ck-spark-card is-clickable${abn ? ' is-abn' : ''}" role="button" tabindex="0" data-ck-code="${esc(s.code)}" data-ck-search="${search}" data-ck-kind="${s.kind}" onclick="${click}" onkeydown="${keydown}"`;
+
+    if (s.kind === 'line') {
+      const lastN = s.num.slice(-12);
+      const vals = lastN.map(x => x.v);
+      const startIdx = s.num.length - lastN.length;
+      const hover = lastN.map((x, i) => ({
+        x: vals.length === 1 ? 64 : 4 + (i / (vals.length - 1)) * 120,
+        d: String(x.rec.date || ''),
+        v: fmtLabNum(x.v),
+        st: statusOf(s, x.rec, x.v)
+      }));
+      return `<div ${openAttr} data-ck-unit="${esc(s.unit)}" data-ck-hover='${JSON.stringify(hover)}'>` +
+        `<div class="ck-spark-top"><b>${esc(s.label)}</b>${gBadge}</div>` +
+        `<div class="ck-spark-val"><strong class="${abn ? 'is-abn-val' : ''}">${fmtLabNum(last.v)}</strong> <span>${esc(s.unit)} ${delta}</span></div>` +
+        `<div class="ck-spark-svg">${sparkLineSvg(vals, s)}</div>` +
+        `<div class="ck-spark-meta"><span>${esc(String(last.rec.date || ''))} · ${numCount}次</span><i class="ck-spark-open">明细 ›</i></div>` +
+        `<div class="ck-spark-ref">${refLine}</div></div>`;
+    }
+    if (s.kind === 'point') {
+      return `<div ${openAttr}>` +
+        `<div class="ck-spark-top"><b>${esc(s.label)}</b>${gBadge}</div>` +
+        `<div class="ck-spark-val"><strong class="${abn ? 'is-abn-val' : ''}">${fmtLabNum(last.v)}</strong> <span>${esc(s.unit)} ${statusText(st)}</span></div>` +
+        `<div class="ck-spark-svg">${bulletSvg(s)}</div>` +
+        `<div class="ck-spark-meta"><span>${esc(String(last.rec.date || ''))} · 仅1次</span><i class="ck-spark-open">明细 ›</i></div>` +
+        `<div class="ck-spark-ref">${refLine}</div></div>`;
+    }
+    const latest = s.lastRec;
+    const latestText = labTextOf(latest);
+    return `<div ${openAttr}>` +
+      `<div class="ck-spark-top"><b>${esc(s.label)}</b></div>` +
+      `<div class="ck-spark-val ck-spark-textval"><strong>${esc(latestText)}</strong> <span>${esc(String((latest && latest.date) || ''))}</span></div>` +
+      `<div class="ck-spark-svg">${textDistSvg(s)}</div>` +
+      `<div class="ck-spark-meta"><span>${s.points.length}次 · 定性结果</span><i class="ck-spark-open">明细 ›</i></div></div>`;
+  }
+
+  const LAB_SEARCH_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>';
+
+  function renderLabSparklines(p) {
+    const all = buildLabSeries(p);
+    if (!all.length) return '';
+    const groups = LAB_CATEGORIES.map(cat => {
+      const items = all.filter(s => s.category === cat.key);
+      if (!items.length) return '';
+      return `<div class="ck-lab-grp" data-ck-cat="${esc(cat.key)}"><div class="ck-lab-grp-h">${esc(cat.title)}<span>${items.length} 项</span></div>` +
+        `<div class="ck-spark-grid">${items.map(labCardHtml).join('')}</div></div>`;
+    }).filter(Boolean).join('');
+    const total = all.length;
+    return `<section class="ws2-card ck-lab-section" id="ws2LabTrends">` +
+      `<div class="ws2-card-h">全部化验趋势 <span>有数据即出图 · 点击卡片看走势与全部记录 · 悬停曲线读数</span></div>` +
+      `<div class="ck-lab-toolbar">` +
+        `<div class="ck-lab-search"><span class="ck-lab-search-ic">${LAB_SEARCH_ICON}</span>` +
+        `<input id="ckLabSearch" type="search" placeholder="搜索化验项目：名称 / 代码 / 分类，如 血红蛋白、HGB、肌酐" autocomplete="off" aria-label="搜索化验项目">` +
+        `<button type="button" class="ck-lab-search-clear" id="ckLabSearchClear" title="清除搜索" aria-label="清除搜索">✕</button></div>` +
+        `<span class="ck-lab-count" id="ckLabCount">共 ${total} 项</span>` +
+      `</div>` +
+      `<div class="ck-lab-empty" id="ckLabEmpty" style="display:none">没有找到匹配的化验项目</div>` +
+      `<div class="ck-lab-groups" id="ckLabGroups">${groups}</div>` +
+      `<div class="ck-lab-foot">参考区间取自检验科报告（缺失时才用内置通用区间）；图形仅作趋势展示，具体判读以报告与临床为准。</div>` +
+      `</section>`;
+  }
+
+  /* ---------------- 详情：折线大图（带十字准星悬停读数） ---------------- */
+  function labTrendChartHtml(series) {
+    const num = series.num;
+    const W = 760, H = 248, ML = 52, MR = 16, MT = 22, MB = 40;
+    const vals = num.map(x => x.v);
+    let lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+    const ref = series.ref;
+    if (ref && ref.lo != null) lo = Math.min(lo, ref.lo);
+    if (ref && ref.hi != null) hi = Math.max(hi, ref.hi);
+    const sc = niceScale(lo, hi, 4);
+    const dec = decimalsOfStep(sc.step);
+    const xOf = i => num.length === 1 ? ML + (W - ML - MR) / 2 : ML + (i / (num.length - 1)) * (W - ML - MR);
+    const yOf = v => MT + (1 - (v - sc.lo) / (sc.hi - sc.lo)) * (H - MT - MB);
+    let grid = '', yLabels = '';
+    const tickCount = Math.max(2, Math.round((sc.hi - sc.lo) / sc.step));
+    for (let i = 0; i <= tickCount; i++) {
+      const v = sc.lo + i * sc.step;
+      const y = yOf(v);
+      grid += `<line x1="${ML}" y1="${y.toFixed(1)}" x2="${W - MR}" y2="${y.toFixed(1)}" stroke="#E3ECE8" stroke-width="1"/>`;
+      yLabels += `<text x="${ML - 7}" y="${(y + 3.2).toFixed(1)}" text-anchor="end" font-size="9.5" fill="#6B7A70">${v.toFixed(dec)}</text>`;
+    }
+    let refLayer = '';
+    if (ref && ref.lo != null && ref.hi != null) {
+      const yHi = yOf(ref.hi), yLo = yOf(ref.lo);
+      refLayer = `<rect x="${ML}" y="${yHi.toFixed(1)}" width="${(W - ML - MR).toFixed(1)}" height="${Math.max(1, yLo - yHi).toFixed(1)}" fill="#00875A" opacity="0.09"/>` +
+        `<text x="${W - MR - 2}" y="${(yHi - 4).toFixed(1)}" text-anchor="end" font-size="9" fill="#2F7A5D">参考范围 ${esc(rangeText(ref))}</text>`;
+    } else if (ref && (ref.lo != null || ref.hi != null)) {
+      const yv = yOf(ref.hi != null ? ref.hi : ref.lo);
+      refLayer = `<line x1="${ML}" y1="${yv.toFixed(1)}" x2="${W - MR}" y2="${yv.toFixed(1)}" stroke="#00875A" stroke-width="1" stroke-dasharray="4,3"/>` +
+        `<text x="${W - MR - 2}" y="${(yv - 4).toFixed(1)}" text-anchor="end" font-size="9" fill="#2F7A5D">参考 ${ref.hi != null ? '≤' + ref.hi : '≥' + ref.lo}</text>`;
+    }
+    const idxs = [];
+    if (num.length <= 6) { for (let i = 0; i < num.length; i++) idxs.push(i); }
+    else { for (let k = 0; k < 6; k++) idxs.push(Math.round(k * (num.length - 1) / 5)); }
+    const xLabels = idxs.map(i => {
+      const anchor = i === 0 ? 'start' : i === num.length - 1 ? 'end' : 'middle';
+      return `<text x="${xOf(i).toFixed(1)}" y="${H - 14}" text-anchor="${anchor}" font-size="9.5" fill="#6B7A70">${esc(String(num[i].rec.date || ''))}</text>`;
+    }).join('');
+    const payload = num.map((x, i) => {
+      const st = statusOf(series, x.rec, x.v);
+      const g = gradeOf(series, x.v);
+      let chg = '';
+      if (i > 0) {
+        const dv = x.v - num[i - 1].v;
+        const pct = num[i - 1].v !== 0 ? (dv / num[i - 1].v) * 100 : null;
+        chg = (dv > 0 ? '↑' : dv < 0 ? '↓' : '→') + ' ' + fmtLabNum(Math.abs(dv)) + (pct == null ? '' : ' / ' + (pct > 0 ? '+' : '') + pct.toFixed(1) + '%');
+      }
+      const r = refOfRec(series, x.rec);
+      return {
+        x: Number(xOf(i).toFixed(1)),
+        y: Number(yOf(x.v).toFixed(1)),
+        d: String(x.rec.date || ''),
+        v: fmtLabNum(x.v),
+        st,
+        stText: statusText(st),
+        g,
+        chg,
+        ref: r ? rangeText(r) : ''
+      };
+    });
+    const lineColor = '#00694B';
+    const path = num.map((x, i) => (i ? 'L' : 'M') + xOf(i).toFixed(1) + ',' + yOf(x.v).toFixed(1)).join(' ');
+    const dots = num.map((x, i) => {
+      const st = statusOf(series, x.rec, x.v);
+      const color = st === 'normal' ? lineColor : '#A8443C';
+      return `<circle cx="${xOf(i).toFixed(1)}" cy="${yOf(x.v).toFixed(1)}" r="${st === 'normal' ? 3 : 3.8}" fill="${color}" stroke="#fff" stroke-width="1.2"/>`;
+    }).join('');
+    const last = num[num.length - 1];
+    const lastX = xOf(num.length - 1), lastY = yOf(last.v);
+    const lastLabel = `<text x="${lastX.toFixed(1)}" y="${Math.max(MT + 10, lastY - 10).toFixed(1)}" text-anchor="${lastX > W - 90 ? 'end' : 'middle'}" font-size="11" font-weight="700" fill="#111111">${fmtLabNum(last.v)}</text>`;
+    const svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(series.label)}趋势图" style="display:block;width:100%;height:auto">` +
+      `<text x="6" y="12" font-size="9.5" fill="#6B7A70">${esc(series.unit)}</text>${refLayer}${grid}${yLabels}${xLabels}` +
+      `<path d="${path}" fill="none" stroke="${lineColor}" stroke-width="2" stroke-linejoin="round"/>${dots}${lastLabel}` +
+      `<g class="ck-lab-cross" style="display:none;pointer-events:none"><line class="ck-lab-cross-line" x1="0" y1="${MT}" x2="0" y2="${H - MB}" stroke="#00694B" stroke-width="1.1" stroke-dasharray="3,3"/><circle class="ck-lab-cross-dot" r="5" fill="#fff" stroke="#A8443C" stroke-width="2.2"/></g>` +
+      `</svg>`;
+    return `<div class="ck-trend-chart ck-lab-chart" data-ck-chart="line" data-ck-w="${W}" data-ck-h="${H}" data-ck-points="${esc(JSON.stringify(payload))}" data-ck-unit="${esc(series.unit)}">${svg}</div>`;
+  }
+
+  /* 单值大图：更宽的参考区间轨道 */
+  function labSingleChartHtml(series) {
+    const v = series.lastNum.v;
+    const ref = series.ref || {};
+    let lo = v, hi = v;
+    if (ref.lo != null) { lo = Math.min(lo, ref.lo); hi = Math.max(hi, ref.lo); }
+    if (ref.hi != null) { lo = Math.min(lo, ref.hi); hi = Math.max(hi, ref.hi); }
+    if (hi === lo) { lo = v * 0.85; hi = v * 1.15; if (hi === lo) { lo = 0; hi = v * 2 || 1; } }
+    const span = hi - lo;
+    lo -= span * 0.12; hi += span * 0.12;
+    const W = 760, H = 168, ML = 60, MR = 60, MID = 88;
+    const xOf = val => ML + ((val - lo) / Math.max(0.0001, hi - lo)) * (W - ML - MR);
+    const st = statusOf(series, series.lastNum.rec, v);
+    const color = st === 'normal' ? '#00694B' : '#A8443C';
+    let band = '';
+    const labels = [];
+    if (ref.lo != null && ref.hi != null) {
+      band = `<rect x="${xOf(ref.lo).toFixed(1)}" y="${MID - 13}" width="${Math.max(1, xOf(ref.hi) - xOf(ref.lo)).toFixed(1)}" height="26" fill="#00875A" opacity="0.16"/>`;
+      labels.push(`<text x="${xOf(ref.lo).toFixed(1)}" y="${MID - 22}" text-anchor="middle" font-size="10" fill="#2F7A5D">${ref.lo}</text>`);
+      labels.push(`<text x="${xOf(ref.hi).toFixed(1)}" y="${MID - 22}" text-anchor="middle" font-size="10" fill="#2F7A5D">${ref.hi}</text>`);
+    } else if (ref.hi != null || ref.lo != null) {
+      const rv = ref.hi != null ? ref.hi : ref.lo;
+      band = `<line x1="${xOf(rv).toFixed(1)}" y1="${MID - 26}" x2="${xOf(rv).toFixed(1)}" y2="${MID + 20}" stroke="#00875A" stroke-width="1.4" stroke-dasharray="4,3"/>` +
+        `<text x="${xOf(rv).toFixed(1)}" y="${MID - 32}" text-anchor="middle" font-size="10" fill="#2F7A5D">${ref.hi != null ? '≤' + ref.hi : '≥' + ref.lo}</text>`;
+    }
+    const x = xOf(v);
+    return `<div class="ck-trend-chart ck-lab-chart" data-ck-chart="point">` +
+      `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(series.label)}单次结果" style="display:block;width:100%;height:auto">` +
+      `<text x="${ML}" y="18" font-size="10" fill="#6B7A70">${esc(series.unit)}</text>` +
+      `<line x1="${ML}" y1="${MID}" x2="${W - MR}" y2="${MID}" stroke="#DDE4DC" stroke-width="13" stroke-linecap="round"/>` +
+      band + labels.join('') +
+      `<line x1="${x.toFixed(1)}" y1="${MID - 26}" x2="${x.toFixed(1)}" y2="${MID + 26}" stroke="${color}" stroke-width="2.6"/>` +
+      `<circle cx="${x.toFixed(1)}" cy="${MID}" r="7" fill="${color}" stroke="#fff" stroke-width="1.6"/>` +
+      `<text x="${x.toFixed(1)}" y="${MID + 46}" text-anchor="middle" font-size="15" font-weight="800" fill="${color}">${fmtLabNum(v)} ${esc(series.unit)}</text>` +
+      `<text x="${x.toFixed(1)}" y="${MID + 64}" text-anchor="middle" font-size="10" fill="#5A5A5A">${esc(String(series.lastNum.rec.date || ''))} · ${esc(statusText(st))}</text>` +
+      `</svg></div>`;
+  }
+
+  /* 定性结果：时间线 + 分布（不硬画曲线） */
+  function labTextTimelineHtml(series) {
+    const dist = textDistribution(series);
+    const total = series.points.length || 1;
+    const legend = dist.map(d => `<span class="ck-text-legend"><i style="background:${d.color}"></i>${esc(d.text)} <b>${d.count}</b></span>`).join('');
+    const bar = dist.map(d => `<span class="ck-text-bar-seg" style="width:${(d.count / total * 100).toFixed(1)}%;background:${d.color}" title="${esc(d.text)} ${d.count} 次"></span>`).join('');
+    const rows = series.points.slice().reverse().map(x => {
+      const t = labTextOf(x);
+      const di = dist.findIndex(d => d.text === t);
+      const color = di >= 0 ? dist[di].color : '#6B7A70';
+      const meta = [x.lab, x.method, x.note && x.note !== t ? x.note : ''].filter(Boolean).join(' · ');
+      return `<div class="ck-text-tl-row"><span class="ck-text-tl-date">${esc(String(x.date || ''))}</span>` +
+        `<span class="ck-text-tl-res" style="border-color:${color}"><i style="background:${color}"></i>${esc(t)}</span>` +
+        `<span class="ck-text-tl-meta">${esc(meta || '—')}</span></div>`;
+    }).join('');
+    return `<div class="ck-trend-chart ck-lab-chart ck-lab-textchart" data-ck-chart="text">` +
+      `<div class="ck-text-dist-bar">${bar}</div><div class="ck-text-legend-row">${legend}</div>` +
+      `<div class="ck-text-tl">${rows}</div></div>`;
+  }
+
+  /* ---------------- 统计卡 ---------------- */
+  function statCard(title, strongHtml, spanHtml) {
+    return `<div class="ck-trend-stat"><b>${title}</b><strong>${strongHtml}</strong><span>${spanHtml}</span></div>`;
+  }
+
+  function numericStatsHtml(series) {
+    const num = series.num;
+    const last = num[num.length - 1];
+    const prev = num.length > 1 ? num[num.length - 2] : null;
+    const st = statusOf(series, last.rec, last.v);
+    const g = gradeOf(series, last.v);
+    const delta = prev ? last.v - prev.v : null;
+    const pct = prev && prev.v !== 0 ? (delta / prev.v) * 100 : null;
+    let minItem = num[0], maxItem = num[0];
+    num.forEach(x => { if (x.v < minItem.v) minItem = x; if (x.v > maxItem.v) maxItem = x; });
+    let abnCount = 0, maxG = null;
+    num.forEach(x => {
+      if (statusOf(series, x.rec, x.v) !== 'normal') abnCount++;
+      const gx = gradeOf(series, x.v);
+      if (gx != null && (maxG == null || gx > maxG)) maxG = gx;
+    });
+    const first = num[0];
+    const firstToLast = first.v !== 0 ? ((last.v - first.v) / first.v) * 100 : null;
+    const flagCls = st === 'high' || st === 'low' ? st : 'normal';
+    const flagHtml = `<span class="ck-trend-flag ${flagCls}">${statusText(st)}${g != null && g > 0 ? ' · G' + g : ''}</span>`;
+    if (series.kind === 'point') {
+      return `<div class="ck-trend-stats">` +
+        statCard('最新结果', `<span class="${flagCls}">${fmtLabNum(last.v)}</span>`, esc(series.unit) + ' ' + flagHtml + ' <i>' + esc(String(last.rec.date || '')) + '</i>') +
+        statCard('参考范围', `<span style="font-size:14px">${esc(refTextOf(series) || '未设置')}</span>`, esc(series.unit) + ' · 检验科报告区间') +
+        statCard('记录次数', '1 次', '暂无法形成趋势，按单值范围图展示') +
+        statCard('实验室 / 来源', `<span style="font-size:13px">${esc(last.rec.lab || last.rec.method || '—')}</span>`, esc(last.rec.note || '') || '—') +
+        `</div>`;
+    }
+    return `<div class="ck-trend-stats">` +
+      statCard('最新结果', `<span class="${flagCls}">${fmtLabNum(last.v)}</span>`, esc(series.unit) + ' ' + flagHtml + ' <i>' + esc(String(last.rec.date || '')) + '</i>') +
+      statCard('较上次' + (prev ? '（' + esc(String(prev.rec.date || '')) + '）' : ''), delta == null ? '—' : (delta > 0 ? '↑ ' : delta < 0 ? '↓ ' : '→ ') + fmtLabNum(Math.abs(delta)), pct == null ? (prev ? '基线值' : '仅 1 条记录') : (pct > 0 ? '+' : '') + pct.toFixed(1) + '%') +
+      statCard('波动范围', `<span>${fmtLabNum(minItem.v)} – ${fmtLabNum(maxItem.v)}</span>`, '共 ' + num.length + ' 次 · 异常 ' + abnCount + ' 次') +
+      statCard('首 → 末变化', firstToLast == null ? '—' : (firstToLast > 0 ? '+' : '') + firstToLast.toFixed(1) + '%', esc(String(first.rec.date || '')) + ' → ' + esc(String(last.rec.date || '')) + (maxG != null && maxG > 0 ? ' · 最高 G' + maxG : '')) +
+      `</div>`;
+  }
+
+  function textStatsHtml(series) {
+    const dist = textDistribution(series);
+    const latest = series.points[series.points.length - 1];
+    return `<div class="ck-trend-stats">` +
+      statCard('最新结果', `<span style="font-size:15px">${esc(labTextOf(latest))}</span>`, esc(String(latest && latest.date || ''))) +
+      statCard('结果种类', String(dist.length) + ' 种', dist.slice(0, 3).map(d => esc(d.text) + '×' + d.count).join(' · ')) +
+      statCard('记录条数', series.points.length + ' 次', '定性/文本结果，按时间线展示') +
+      statCard('最近记录', `<span style="font-size:14px">${esc(String(latest && latest.date || '—'))}</span>`, esc([latest && latest.lab, latest && latest.method].filter(Boolean).join(' · ') || '—')) +
+      `</div>`;
+  }
+
+  /* ---------------- 详情：整体 ---------------- */
+  function renderLabTrendDetail(p, code) {
+    const all = buildLabSeries(p);
+    const series = all.find(s => s.code === String(code == null ? '' : code));
+    if (!series) return '';
+    const rows = series.points.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (Number(b.id) || 0) - (Number(a.id) || 0));
+    const numIdx = new Map();
+    series.num.forEach((n, i) => numIdx.set(n.rec.id, i));
+    const isNumeric = series.kind !== 'text';
+    const tableHead = isNumeric
+      ? '<th>日期</th><th>结果</th><th>参考</th><th>较上次</th><th>状态</th><th>实验室 / 备注</th><th></th>'
+      : '<th>日期</th><th>结果</th><th>实验室 / 备注</th><th></th>';
+    const tableBody = rows.map(x => {
+      const txt = labTextOf(x);
+      const meta = [x.lab, x.method, x.note && x.note !== txt ? x.note : ''].filter(Boolean).join(' · ') || '—';
+      const edit = `<button type="button" class="ws2-link" onclick="Workspace.openLabEditor(${Number(x.id) || 0})">编辑</button>`;
+      const isNum = x.value != null && Number.isFinite(Number(x.value));
+      if (!isNum) {
+        return `<tr><td class="ck-trend-date">${esc(String(x.date || ''))}</td>` +
+          `<td>${esc(txt)}${x.flag ? ' <span class="ck-trend-unit">' + esc(x.flag) + '</span>' : ''}</td>` +
+          `<td class="ck-trend-src">${esc(meta)}</td><td>${edit}</td></tr>`;
+      }
+      const v = Number(x.value);
+      const st = statusOf(series, x, v);
+      const g = gradeOf(series, v);
+      const r = refOfRec(series, x);
+      const ref = String(x.refRange || '').trim().replace(/-/g, '–') || (r ? rangeText(r) : '—');
+      const i = numIdx.get(x.id);
+      const prev = i != null && i > 0 ? series.num[i - 1] : null;
+      const dv = prev ? v - prev.v : null;
+      const dpct = prev && prev.v !== 0 ? (dv / prev.v) * 100 : null;
+      const dTxt = dv == null ? '—' : (dv > 0 ? '↑ ' : dv < 0 ? '↓ ' : '→ ') + fmtLabNum(Math.abs(dv)) + (dpct == null ? '' : ' / ' + (dpct > 0 ? '+' : '') + dpct.toFixed(1) + '%');
+      const stHtml = `<span class="ck-trend-flag ${st}">${statusText(st)}${g != null && g > 0 ? ' · G' + g : ''}</span>`;
+      return `<tr><td class="ck-trend-date">${esc(String(x.date || ''))}</td>` +
+        `<td><b>${fmtLabNum(v)}</b> <span class="ck-trend-unit">${esc(normUnit(x.unit) || series.unit)}</span></td>` +
+        `<td>${esc(ref)}</td><td>${dTxt}</td><td>${stHtml}</td><td class="ck-trend-src">${esc(meta)}</td><td>${edit}</td></tr>`;
+    }).join('');
+
+    const stats = isNumeric ? numericStatsHtml(series) : textStatsHtml(series);
+    const chart = series.kind === 'line' ? labTrendChartHtml(series)
+      : series.kind === 'point' ? labSingleChartHtml(series)
+        : labTextTimelineHtml(series);
+    const note = series.kind === 'line'
+      ? `悬停曲线任意位置可显示该次日期与数值；共 <b>${series.points.length}</b> 条结构化记录（${series.num.length} 次有数值），按时间倒序排列。参考区间取自检验科报告，缺失时才使用内置通用区间。`
+      : series.kind === 'point'
+        ? `该项目前只有 <b>1 次</b>数值记录，无法形成趋势，改用「数值在参考区间中的位置」展示；共 ${series.points.length} 条结构化记录。`
+        : `该项为定性/文本结果，无法绘制连续曲线，改用结果分布 + 时间线展示；共 <b>${series.points.length}</b> 条记录。`;
+    const codeEnc = encodeURIComponent(series.code).replace(/'/g, '%27');
+    return `<div class="ck-trend">` +
+      stats +
+      chart +
+      `<div class="ck-trend-note">${note}</div>` +
+      `<div class="ck-trend-table-wrap"><table class="ck-trend-table"><thead><tr>${tableHead}</tr></thead><tbody>${tableBody}</tbody></table></div>` +
+      `<div class="ck-trend-actions"><button class="btn btn-primary btn-sm" type="button" onclick="Workspace.openLabTrendAdd(decodeURIComponent('${codeEnc}'))">＋ 新增${esc(series.label)}</button>` +
+      `<span class="ws2-muted">点表格里的「编辑」可修改某一条记录</span></div>` +
+      `</div>`;
+  }
+
+  function labSeriesMeta(p, code) {
+    const series = buildLabSeries(p).find(s => s.code === String(code == null ? '' : code));
+    if (!series) return null;
+    return { code: series.code, label: series.label, unit: series.unit, refText: refTextOf(series), kind: series.kind, count: series.points.length };
+  }
+
+  function labItemMeta(code) {
+    return LAB_META[String(code == null ? '' : code).toUpperCase()] || null;
+  }
+
+  /* ---------------- 交互绑定：搜索 + 卡片悬停读数 ---------------- */
+  function ensureLabHoverTip() {
+    let tip = document.getElementById('ckLabHoverTip');
+    if (!tip) {
+      tip = document.createElement('div');
+      tip.id = 'ckLabHoverTip';
+      tip.className = 'ck-lab-hovertip';
+      tip.style.display = 'none';
+      document.body.appendChild(tip);
+    }
+    return tip;
+  }
+
+  function bindLabOverview() {
+    const root = document.getElementById('ws2LabTrends');
+    if (!root) return;
+    const input = root.querySelector('#ckLabSearch');
+    const clearBtn = root.querySelector('#ckLabSearchClear');
+    const countEl = root.querySelector('#ckLabCount');
+    const emptyEl = root.querySelector('#ckLabEmpty');
+    const groupsBox = root.querySelector('#ckLabGroups');
+    if (!groupsBox) return;
+    if (typeof window.__ckLabQuery !== 'string') window.__ckLabQuery = '';
+    const apply = () => {
+      const q = String(window.__ckLabQuery || '').trim().toLowerCase();
+      const cards = Array.from(groupsBox.querySelectorAll('.ck-spark-card'));
+      let visible = 0;
+      cards.forEach(c => {
+        const hit = !q || String(c.dataset.ckSearch || '').indexOf(q) >= 0;
+        c.style.display = hit ? '' : 'none';
+        if (hit) visible++;
+      });
+      Array.from(groupsBox.querySelectorAll('.ck-lab-grp')).forEach(g => {
+        const any = Array.from(g.querySelectorAll('.ck-spark-card')).some(c => c.style.display !== 'none');
+        g.style.display = any ? '' : 'none';
+      });
+      if (countEl) countEl.textContent = q ? ('匹配 ' + visible + ' / ' + cards.length + ' 项') : ('共 ' + cards.length + ' 项');
+      if (emptyEl) emptyEl.style.display = visible ? 'none' : '';
+      if (clearBtn) clearBtn.style.display = q ? 'block' : 'none';
+    };
+    if (input) {
+      input.value = window.__ckLabQuery || '';
+      input.addEventListener('input', () => { window.__ckLabQuery = input.value; apply(); });
+      input.addEventListener('keydown', ev => {
+        if (ev.key === 'Escape') { input.value = ''; window.__ckLabQuery = ''; apply(); }
+      });
+    }
+    if (clearBtn) clearBtn.addEventListener('click', () => {
+      window.__ckLabQuery = '';
+      if (input) { input.value = ''; input.focus(); }
+      apply();
+    });
+    apply();
+
+    /* 卡片悬停读数：鼠标停在曲线某处时显示最近一次的日期与数值 */
+    const tip = ensureLabHoverTip();
+    const hideTip = () => {
+      tip.style.display = 'none';
+      root.querySelectorAll('.ck-spark-cross').forEach(l => { l.style.display = 'none'; });
+    };
+    const onMove = ev => {
+      const card = ev.target && ev.target.closest ? ev.target.closest('.ck-spark-card') : null;
+      if (!card || card.style.display === 'none' || card.dataset.ckKind !== 'line') { hideTip(); return; }
+      const data = parseJsonAttr(card.dataset.ckHover);
+      const svg = card.querySelector('.ck-spark-svg svg');
+      if (!data.length || !svg) { hideTip(); return; }
+      const rect = svg.getBoundingClientRect();
+      const px = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 128;
+      let best = data[0], bestD = Infinity;
+      data.forEach(pt => { const d = Math.abs(Number(pt.x) - px); if (d < bestD) { bestD = d; best = pt; } });
+      /* 卡片内画一条竖直位置指引线（与总览时序图同一交互语言） */
+      let cross = svg.querySelector('.ck-spark-cross');
+      if (!cross) {
+        cross = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        cross.setAttribute('class', 'ck-spark-cross');
+        cross.setAttribute('y1', '0');
+        cross.setAttribute('y2', '34');
+        cross.setAttribute('stroke', '#00694B');
+        cross.setAttribute('stroke-width', '1');
+        cross.setAttribute('stroke-dasharray', '2,2');
+        svg.appendChild(cross);
+      }
+      cross.setAttribute('x1', best.x);
+      cross.setAttribute('x2', best.x);
+      cross.style.display = '';
+      const unit = card.dataset.ckUnit || '';
+      const flag = best.st && best.st !== 'normal' ? `<i class="hovertip-flag ${best.st}">${best.st === 'high' ? '偏高' : '偏低'}</i>` : '';
+      tip.innerHTML = `<b>${esc(best.d)}</b><span>${esc(best.v)} ${esc(unit)}</span>${flag}`;
+      tip.style.display = 'block';
+      const tw = tip.offsetWidth || 170;
+      tip.style.left = Math.max(8, Math.min(window.innerWidth - tw - 12, ev.clientX + 14)) + 'px';
+      tip.style.top = Math.max(8, ev.clientY - 44) + 'px';
+    };
+    root.addEventListener('pointermove', onMove);
+    root.addEventListener('pointerleave', hideTip);
+    root.addEventListener('scroll', hideTip, true);
+  }
+
+  /* 大图十字准星：鼠标在曲线上移动时显示日期 / 结果 / 状态 / 较上次 / 参考 */
+  function bindLabTrendChart(host) {
+    const wrap = (host || document).querySelector('.ck-lab-chart[data-ck-chart="line"]');
+    if (!wrap) return;
+    const svg = wrap.querySelector('svg');
+    const cross = svg && svg.querySelector('.ck-lab-cross');
+    const line = cross && cross.querySelector('.ck-lab-cross-line');
+    const dot = cross && cross.querySelector('.ck-lab-cross-dot');
+    const payload = parseJsonAttr(wrap.dataset.ckPoints);
+    if (!svg || !cross || !line || !dot || !payload.length) return;
+    let hud = wrap.querySelector('.ck-lab-hud');
+    if (!hud) {
+      hud = document.createElement('div');
+      hud.className = 'ck-hud ck-lab-hud';
+      hud.style.display = 'none';
+      wrap.appendChild(hud);
+    }
+    const hide = () => { hud.style.display = 'none'; cross.style.display = 'none'; };
+    const onMove = ev => {
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width) return;
+      const px = ev.clientX - rect.left;
+      if (px < 0 || px > rect.width) { hide(); return; }
+      const W = Number(wrap.dataset.ckW) || 760;
+      const sx = (px / rect.width) * W;
+      let best = payload[0], bestD = Infinity;
+      payload.forEach(pt => { const d = Math.abs(Number(pt.x) - sx); if (d < bestD) { bestD = d; best = pt; } });
+      line.setAttribute('x1', best.x);
+      line.setAttribute('x2', best.x);
+      dot.setAttribute('cx', best.x);
+      dot.setAttribute('cy', best.y);
+      dot.setAttribute('stroke', best.st === 'normal' ? '#00694B' : '#A8443C');
+      dot.setAttribute('fill', best.st === 'normal' ? '#00694B' : '#A8443C');
+      cross.style.display = '';
+      hud.innerHTML = `<div class="ck-hud-date">${esc(best.d)}</div>` +
+        `<div class="ck-hud-row"><b>结果：</b>${esc(best.v)} ${esc(wrap.dataset.ckUnit || '')}</div>` +
+        `<div class="ck-hud-row"><b>状态：</b>${esc(best.stText)}${best.g != null && best.g > 0 ? ' · CTCAE G' + best.g : ''}</div>` +
+        (best.chg ? `<div class="ck-hud-row"><b>较上次：</b>${esc(best.chg)}</div>` : '') +
+        (best.ref ? `<div class="ck-hud-row"><b>参考：</b>${esc(best.ref)}</div>` : '');
+      hud.style.display = 'block';
+      const tw = 232;
+      const left = px > rect.width * 0.58 ? Math.max(6, px - tw - 16) : Math.min(rect.width - tw - 8, px + 16);
+      hud.style.left = left + 'px';
+      /* 与总览时序图一致：读数固定在图表上方，不遮挡曲线本身 */
+      hud.style.top = '10px';
+    };
+    wrap.addEventListener('pointermove', onMove);
+    wrap.addEventListener('pointerdown', onMove);
+    wrap.addEventListener('pointerleave', hide);
+    wrap.addEventListener('pointercancel', hide);
+  }
   /* ========== 不良事件（AE）CTCAE 热图矩阵 ========== */
   function renderAeHeatmap(w) {
     const aes = arr(w && w.adverseEvents);
@@ -1016,6 +1816,7 @@
 
   root.ChartsCockpit = {
     renderCockpit, bindCockpitEvents, setPreset, setScale, toggleFit, setBrush, exportSvg,
-    renderLabSparklines, renderAeHeatmap, renderDiagnosisVisuals, openMdt, miniPsaSparkline
+    renderLabSparklines, renderAeHeatmap, renderDiagnosisVisuals, openMdt, miniPsaSparkline,
+    labItemMeta, labSeriesMeta, renderLabTrendDetail, bindLabOverview, bindLabTrendChart
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

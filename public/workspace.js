@@ -938,6 +938,7 @@
     el.innerHTML = '<div class="ws2">' + pathHtml(p, a, w) + alertsHtml(p, a, w) + tabHtml() + '<div class="ws2-content" id="ws2ContentTop">' + contentHtml + '</div></div>';
     const tl = $('ws2');
     if (tl) tl.scrollTop = 0;
+    try { if (window.ChartsCockpit && ChartsCockpit.bindLabOverview) ChartsCockpit.bindLabOverview(); } catch (e) {}
     if (S.tab === 'overview') {
       requestAnimationFrame(() => {
         try { if (typeof initTlViewport === 'function') initTlViewport('ov'); } catch (e) {}
@@ -1043,6 +1044,14 @@
     }
     return host;
   }
+  /* 只读查看弹窗：复用表单弹窗骨架，但页脚只有一个「关闭」，不触发脏状态提示。 */
+  function viewer(title, body) {
+    const host = modal(title, body);
+    const footBtn = host && host.querySelector('.ws2-modal-f .btn-outline');
+    if (footBtn) footBtn.textContent = '关闭';
+    return host;
+  }
+
   function closeModal(force) {
     if (!force && _modalDirty && $('ws2Modal')) {
       if (!confirm('当前表单有未保存的修改，确定放弃并关闭吗？')) return false;
@@ -1299,9 +1308,9 @@
     }, '保存睾酮');
   }
 
-  function openLabEditor(id) {
+  function openLabEditor(id, preset) {
     const p = getPatient(selectedId); if (!p) return;
-    const cur = (p.labValues || []).find(x => Number(x.id) === Number(id)) || {};
+    const cur = (id ? (p.labValues || []).find(x => Number(x.id) === Number(id)) : null) || preset || {};
     const body = '<div class="ws2-form-grid">' +
       '<div class="ws2-form-row"><label>日期 *</label><input id="wlb-date" type="date" value="' + esc(cur.date || today()) + '"></div>' +
       '<div class="ws2-form-row"><label>项目代码</label><input id="wlb-code" value="' + esc(cur.itemCode || '') + '" placeholder="HB / CREAT"></div>' +
@@ -1321,6 +1330,32 @@
         closeModal(); toast('✅ 化验已保存'); await refresh(p);
       } catch (e) { toast('⚠ ' + e.message); }
     }, '保存化验');
+  }
+
+  /* 检查检验页的 Sparkline 卡片点开后：单项化验的完整走势 + 全部数据记录。
+     数据只来自 patient.labValues（与列表同一数据源），不另算判定。 */
+  function openLabTrend(code) {
+    const p = getPatient(selectedId); if (!p) return;
+    const CC = window.ChartsCockpit;
+    if (!CC || typeof CC.renderLabTrendDetail !== 'function') { toast('趋势模块未加载，请刷新页面'); return; }
+    const meta = typeof CC.labSeriesMeta === 'function' ? CC.labSeriesMeta(p, code) : null;
+    const body = CC.renderLabTrendDetail(p, code);
+    if (!body) { toast('该化验暂无结构化记录'); return; }
+    viewer((meta ? meta.label : code) + ' · 趋势与记录', body);
+    try { if (typeof CC.bindLabTrendChart === 'function') CC.bindLabTrendChart($('ws2Modal')); } catch (e) {}
+  }
+
+  function openLabTrendAdd(code) {
+    const p = getPatient(selectedId);
+    const CC = window.ChartsCockpit;
+    const meta = (p && CC && typeof CC.labSeriesMeta === 'function') ? CC.labSeriesMeta(p, code) : null;
+    const preset = meta ? {
+      itemCode: meta.code,
+      item: meta.label,
+      unit: meta.unit,
+      refRange: meta.refText || ''
+    } : (code ? { itemCode: String(code) } : null);
+    openLabEditor(null, preset);
   }
 
   function openClinicalEditor(id) {
@@ -2470,7 +2505,7 @@
     uploadReports, deleteReport,
     openVisit, openVisitDetail, openVisitDetailById, openVisitEditById, attach, openAE, openAEById,
     openVisitItemPicker, openVisitItemEditor, editVisitItem, removeVisitItem, closeSubModal,
-    openProfileEditor, openPsaEditor, openTestoEditor, openLabEditor, openClinicalEditor,
+    openProfileEditor, openPsaEditor, openTestoEditor, openLabEditor, openLabTrend, openLabTrendAdd, openClinicalEditor,
     openStructuredEditor, deleteStructured, openToxicityInfo, openResponseInfo,
     openTreatmentLineEditor, openMedicationEditor, openEventEditor, deleteRecord,
     openSpecimenEditor, openIhcEditor, openGenomicEditor, openDiseaseStateEditor, openConsentEditor, openAi, openAiNew,

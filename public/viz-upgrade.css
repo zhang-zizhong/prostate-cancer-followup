@@ -100,6 +100,53 @@
 .ck-g-badge.g3 { background: #f8c6bf; color: #8f2a1d; border: 1px solid var(--red, #A8443C); }
 .ck-g-badge.g4 { background: var(--red, #A8443C); color: #fff; }
 
+/* 整张 Sparkline 卡片可点开：hover / 键盘 focus 都要有明确反馈 */
+.ck-spark-card.is-clickable { cursor: pointer; position: relative; transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease, background .15s ease; }
+.ck-spark-card.is-clickable:hover { border-color: var(--brand, #00694B); background: #fff; box-shadow: 3px 3px 0 rgba(0, 61, 44, .16); transform: translateY(-1px); }
+.ck-spark-card.is-clickable:focus-visible { outline: 3px solid var(--brand-bright, #00A870); outline-offset: 2px; }
+.ck-spark-card.is-abn.is-clickable:hover { border-color: var(--red, #A8443C); box-shadow: 3px 3px 0 rgba(168, 68, 60, .18); }
+.ck-spark-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.ck-spark-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ck-spark-ref { font-size: 9.5px; color: #7A857C; }
+.ck-spark-open { margin-left: auto; font-style: normal; font-size: 9.5px; font-weight: 800; color: var(--brand, #00694B); white-space: nowrap; opacity: .72; }
+.ck-spark-card.is-clickable:hover .ck-spark-open { opacity: 1; }
+
+/* ===== 单项化验「趋势与记录」详情弹窗 ===== */
+.ck-trend { display: flex; flex-direction: column; gap: 12px; }
+.ck-trend-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.ck-trend-stat { border: 1.5px solid var(--bar-line, #C3CFC0); background: #fff; padding: 8px 10px 9px; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.ck-trend-stat b { font-size: 10px; font-weight: 600; color: #5A5A5A; letter-spacing: .03em; }
+.ck-trend-stat strong { font-family: var(--num, "Futura", "Avenir Next", sans-serif); font-size: 18px; line-height: 1.25; color: var(--ink, #111111); font-variant-numeric: tabular-nums; }
+.ck-trend-stat strong.high, .ck-trend-stat strong.low { color: var(--red, #A8443C); }
+.ck-trend-stat strong.normal { color: var(--brand-deep, #003D2C); }
+.ck-trend-stat span { font-size: 10px; color: #4C574E; }
+.ck-trend-stat i { font-style: normal; font-size: 9.5px; color: #7A857C; }
+.ck-trend-flag { display: inline-block; font-size: 9.5px; font-weight: 800; padding: 1px 5px; border: 1px solid; line-height: 1.35; }
+.ck-trend-flag.high, .ck-trend-flag.low { background: #F6E7E4; color: #8F2A1D; border-color: var(--red, #A8443C); }
+.ck-trend-flag.normal { background: #E7F2EA; color: #00603F; border-color: #9DBFA8; }
+.ck-trend-chart { border: 1.5px solid var(--bar-line, #C3CFC0); background: #fff; padding: 10px 12px 4px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.ck-trend-chart svg { min-width: 560px; }
+.ck-trend-note { font-size: 10.5px; line-height: 1.6; color: #4C574E; background: var(--t-paper, #F6F2E9); border: 1px dashed var(--bar-line, #C3CFC0); padding: 7px 10px; }
+.ck-trend-note b { color: var(--ink, #111111); }
+.ck-trend-table-wrap { border: 1.5px solid var(--bar-line, #C3CFC0); max-height: 300px; overflow: auto; background: #fff; -webkit-overflow-scrolling: touch; }
+.ck-trend-table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
+.ck-trend-table thead th { position: sticky; top: 0; z-index: 1; background: var(--bar-2, #DFE6DC); border-bottom: 2px solid var(--bar-line, #C3CFC0); padding: 6px 8px; text-align: left; font-size: 10.5px; font-family: var(--disp, "Futura", "Avenir Next", "PingFang SC", sans-serif); letter-spacing: .03em; white-space: nowrap; }
+.ck-trend-table tbody td { border-bottom: 1px solid #E7EBE4; padding: 5px 8px; text-align: left; vertical-align: middle; }
+.ck-trend-table tbody tr:nth-child(even) { background: #FBFCFA; }
+.ck-trend-table tbody tr:hover { background: #F1F6F2; }
+.ck-trend-table td b { font-family: var(--num, "Futura", "Avenir Next", sans-serif); font-size: 12px; }
+.ck-trend-unit { color: #7A857C; font-size: 9.5px; }
+.ck-trend-date { white-space: nowrap; }
+.ck-trend-src { max-width: 190px; color: #5A5A5A; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ck-trend-table .ws2-link { font-size: 10.5px; }
+.ck-trend-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+@media (max-width: 640px) {
+  .ck-trend-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ck-trend-chart { padding: 6px 6px 2px; }
+  .ck-trend-table { font-size: 10px; }
+  .ck-trend-src { max-width: 110px; }
+}
+
 /* ===== AE CTCAE 热图矩阵 ===== */
 .hm-table { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
 .hm-table th, .hm-table td { border: 1px solid #D5DDD4; padding: 5px 6px; text-align: center; }
@@ -742,4 +789,47 @@
   .rl-ctrl-bar { margin: -14px -12px 14px; padding: 10px 12px; }
   .rl-exp-group { margin-left: 0; }
   .rl-stat-badge { max-width: none; }
+}
+
+/* ===== 化验趋势总览：搜索框 + 分类 + 悬停读数 + 定性结果图 ===== */
+.ck-lab-section .ws2-card-h span { letter-spacing: 0; }
+.ck-lab-toolbar { display: flex; align-items: center; gap: 12px; margin: 2px 0 10px; flex-wrap: wrap; }
+.ck-lab-search { position: relative; display: flex; align-items: center; gap: 7px; flex: 1 1 340px; max-width: 480px; min-width: 220px; border: 2px solid var(--ink, #111111); background: #fff; padding: 0 30px 0 9px; height: 34px; }
+.ck-lab-search:focus-within { border-color: var(--brand, #00694B); box-shadow: 3px 3px 0 rgba(0, 61, 44, .16); }
+.ck-lab-search-ic { display: grid; place-items: center; color: var(--brand, #00694B); flex: none; }
+.ck-lab-search input { flex: 1; border: 0; outline: 0; background: transparent; font: inherit; font-size: 12px; color: var(--ink, #111111); min-width: 0; height: 100%; }
+.ck-lab-search input::placeholder { color: #8A948C; }
+.ck-lab-search input::-webkit-search-cancel-button { display: none; }
+.ck-lab-search-clear { position: absolute; right: 5px; top: 50%; margin-top: -10px; width: 20px; height: 20px; border: 1.5px solid var(--ink, #111111); background: #fff; color: var(--ink, #111111); font-size: 11px; line-height: 1; display: none; }
+.ck-lab-search-clear:hover { background: var(--brand, #00694B); color: #fff; border-color: var(--brand, #00694B); }
+.ck-lab-count { font-family: var(--num, "Futura", "Avenir Next", sans-serif); font-size: 11px; color: #4C574E; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ck-lab-empty { border: 1.5px dashed var(--bar-line, #C3CFC0); background: #fff; padding: 18px; text-align: center; color: #6B7A70; font-size: 12px; }
+.ck-lab-foot { margin-top: 10px; font-size: 10px; color: #7A857C; }
+.ck-lab-grp-h span { margin-left: 8px; font-weight: 600; font-size: 10px; color: #6B7A70; letter-spacing: 0; text-transform: none; }
+.ck-spark-val strong.is-abn-val { color: var(--red, #A8443C); }
+.ck-spark-svg { margin: 1px 0; }
+.ck-spark-textval strong { font-size: 13px !important; }
+.ck-lab-hovertip { position: fixed; z-index: 10050; pointer-events: none; background: rgba(20, 42, 34, .95); color: #f2f7f5; border: 1.5px solid var(--brand-bright, #00A870); border-left: 4px solid var(--yellow, #E0AE33); padding: 6px 9px; font-size: 11px; line-height: 1.5; box-shadow: 4px 4px 0 rgba(17, 17, 17, .24); display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.ck-lab-hovertip b { color: #8be0c1; font-family: var(--num, "Futura", "Avenir Next", sans-serif); font-weight: 700; }
+.hovertip-flag { font-style: normal; font-size: 9.5px; font-weight: 800; padding: 0 4px; border: 1px solid; }
+.hovertip-flag.high, .hovertip-flag.low { background: #A8443C; border-color: #A8443C; color: #fff; }
+.ck-trend-chart { position: relative; }
+.ck-lab-hud { width: 232px !important; left: 0; top: 0; }
+.ck-lab-textchart { padding: 12px 14px 8px !important; }
+.ck-text-dist-bar { display: flex; height: 12px; background: #EDF1EC; border: 1px solid var(--bar-line, #C3CFC0); overflow: hidden; }
+.ck-text-bar-seg { display: block; height: 100%; }
+.ck-text-legend-row { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 7px 0 10px; }
+.ck-text-legend { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: #3F4A42; }
+.ck-text-legend i { width: 9px; height: 9px; display: inline-block; }
+.ck-text-legend b { font-family: var(--num, "Futura", "Avenir Next", sans-serif); }
+.ck-text-tl { max-height: 260px; overflow: auto; border-top: 1px solid #E7EBE4; }
+.ck-text-tl-row { display: flex; align-items: center; gap: 10px; padding: 5px 2px; border-bottom: 1px solid #F0F3EE; font-size: 11px; }
+.ck-text-tl-date { width: 86px; flex: none; font-family: var(--num, "Futura", "Avenir Next", sans-serif); color: #4C574E; }
+.ck-text-tl-res { display: inline-flex; align-items: center; gap: 5px; border: 1.5px solid; padding: 1px 6px; font-weight: 700; color: var(--ink, #111111); flex: none; }
+.ck-text-tl-res i { width: 7px; height: 7px; display: inline-block; }
+.ck-text-tl-meta { color: #6B7A70; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 640px) {
+  .ck-lab-search { flex: 1 1 100%; max-width: 100%; }
+  .ck-lab-toolbar { gap: 8px; }
+  .ck-lab-hud { width: 200px !important; font-size: 10px; }
 }
